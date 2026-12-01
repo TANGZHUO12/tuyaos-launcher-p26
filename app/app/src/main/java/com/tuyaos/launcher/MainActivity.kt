@@ -211,20 +211,20 @@ private fun TuyaDesktopRoot(
             }
         }
         desktopRepo.refresh()
-        tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+        tombstoneRepo.refresh()
     }
 
     LaunchedEffect(resumeTick) {
         permissionSummary = permissionManager.inspect()
         desktopRepo.refresh()
-        tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+        tombstoneRepo.refresh()
     }
 
     // 墓碑栏实时刷新：每 2 秒重新核对前后台状态与进程存活，桌面停留时看到的就是真实后台
     LaunchedEffect(Unit) {
         while (true) {
             delay(2000L)
-            tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+            tombstoneRepo.refresh()
         }
     }
 
@@ -257,10 +257,8 @@ private fun TuyaDesktopRoot(
         } else null
     }
 
-    fun launchWithTombstone(packageName: String) {
-        if (appRepo.launchApp(packageName)) {
-            tombstoneRepo.recordLaunch(packageName)
-        }
+    fun launchApp(packageName: String) {
+        appRepo.launchApp(packageName)
     }
 
     TuyaTheme(darkTheme = config.darkTheme) {
@@ -297,7 +295,7 @@ private fun TuyaDesktopRoot(
                         scope.launch {
                             appRepo.refresh()
                             desktopRepo.refresh()
-                            tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+                            tombstoneRepo.refresh()
                             permissionSummary = permissionManager.inspect()
                         }
                     },
@@ -331,7 +329,7 @@ private fun TuyaDesktopRoot(
                             finderTargetPath = desktopRepo.getDesktopRootDir().absolutePath
                             activeOverlay = ActiveOverlay.FINDER
                         },
-                        onLaunchApp = { launchWithTombstone(it) },
+                        onLaunchApp = { launchApp(it) },
                         onUnpinApp = { pkg ->
                             settings.update { it.copy(dockPackages = it.dockPackages - pkg) }
                         },
@@ -374,7 +372,7 @@ private fun TuyaDesktopRoot(
                     RightTombstoneBar(
                         entries = tombstoneEntries,
                         appLookup = { appMap[it] },
-                        onLaunchApp = { launchWithTombstone(it) },
+                        onLaunchApp = { launchApp(it) },
                         onDismissEntry = { tombstoneRepo.dismiss(it) },
                         onOpenAppInfo = { permissionManager.openAppDetails(it) },
                         onClearAll = { tombstoneRepo.clearAll() }
@@ -404,7 +402,7 @@ private fun TuyaDesktopRoot(
                         dockPackages = config.dockPackages,
                         dockMaxUserApps = config.dockMaxUserApps,
                         folders = config.appFolders,
-                        onLaunchApp = { launchWithTombstone(it) },
+                        onLaunchApp = { launchApp(it) },
                         onToggleDockPin = { pkg ->
                             settings.update { cfg ->
                                 val list = cfg.dockPackages.toMutableList()
