@@ -1,0 +1,37 @@
+# ===== 凭据（绝不进 git）=====
+*.key
+*.pem
+*.jks
+*.keystore
+.env
+.env.*
+**/credentials.json
+
+# ===== 安装包（用 GitHub Releases 分发）=====
+*.apk
+*.aab
+releases/
+
+# ===== 原始生成图（42MB，不进仓库；编译只用 assets/processed）=====
+assets/raw/
+
+# ===== 真机截图（含个人应用信息，不进公开仓库）=====
+assets/screen_*.png
+
+# ===== 系统文件 =====
+.DS_Store
+*.log
+.idea/
+*.iml
+
+# ===== Android / Gradle 构建产物 =====
+*/build/
+build/
+.gradle/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ===== LibTV 本地状态 =====
+.libtv/
