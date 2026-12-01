@@ -1,7 +1,11 @@
 package com.tuyaos.launcher.data
 
+import android.app.ActivityManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
+import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,14 +15,22 @@ import kotlinx.coroutines.withContext
 data class TombstoneEntry(
     val packageName: String,
     val lastActiveTimeMs: Long,
-    val isRecentWarm: Boolean // true = 5分钟内活跃(绿点), false = 后台墓碑休眠态(灰/琥珀点)
+    /** true = 进程仍存活且处于后台（真墓碑）；false = 有后台记录但进程已被系统回收 */
+    val isProcessAlive: Boolean
 )
 
 /**
- * 右侧墓碑栏（后台应用）仓库：
- * 无数量上限，融合：
- * 1. 涂鸦OS 启动会话记录（不依赖任何特殊权限即可工作）
- * 2. Android UsageStatsManager 近期使用记录（授予“使用情况访问权限”后自动补全所有后台应用）
+ * 右侧墓碑栏（真实后台）。
+ *
+ * "墓碑" = 用户打开过、当前被切到后台、且进程仍然存活的 App。
+ *
+ * 数据来源（交叉验证，缺一不可）：
+ *  1. UsageEvents 事件流：回放 ACTIVITY_RESUMED / PAUSED / MOVE_TO_FOREGROUND / BACKGROUND，
+ *     算出每个 App 此刻是"前台"还是"后台"。只看状态，不看"最近用过"——昨天用过的 App 不算墓碑。
+ *  2. ActivityManager.getRunningAppProcesses()：哪些 App 的进程还活着。
+ *  3. 前台 App 不显示（它不是后台）。
+ *
+ * 没有"使用情况访问权限"时退化为只用进程列表 + 涂鸦OS 自己的启动记录。
  */
 class TombstoneRepository(private val context: Context) {
     private val dismissedPackages = mutableSetOf<String>()
@@ -31,7 +43,6 @@ class TombstoneRepository(private val context: Context) {
         if (packageName == context.packageName) return
         dismissedPackages.remove(packageName)
         sessionTimestamps[packageName] = System.currentTimeMillis()
-        rebuildFromMerged(emptyMap())
     }
 
     fun dismiss(packageName: String) {
@@ -47,51 +58,95 @@ class TombstoneRepository(private val context: Context) {
     }
 
     suspend fun refresh(installedPackages: Set<String>) = withContext(Dispatchers.IO) {
-        val usageMap = queryUsageRecent(installedPackages)
-        rebuildFromMerged(usageMap)
+        val now = System.currentTimeMillis()
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+
+        // ---- 1. 进程列表：哪些包名的进程还活着 ----
+        val alivePackages = runCatching {
+            am.runningAppProcesses
+                ?.asSequence()
+                ?.filter { proc -> proc.pid != Process.myPid() }
+                ?.flatMap { proc -> proc.pkgList?.asSequence().orEmpty() }
+                ?.toMutableSet()
+        }.getOrNull() ?: mutableSetOf()
+
+        // ---- 2. 事件流：回放最近 30 分钟，算出每个 App 当前的前后台状态 ----
+        val state = replayForegroundState(now - LOOKBACK_MS, now)
+
+        // ---- 3. 组装 ----
+        val result = mutableListOf<TombstoneEntry>()
+        val seen = HashSet<String>()
+
+        // 3a. 有"被切到后台"记录的 App
+        for ((pkg, info) in state) {
+            if (pkg == context.packageName || pkg in dismissedPackages || pkg in seen) continue
+            if (installedPackages.isNotEmpty() && pkg !in installedPackages) continue
+            if (!info.isBackground) continue          // 还在前台的不算墓碑
+            val alive = pkg in alivePackages
+            // 进程已死的保留但标灰：用户刚划掉一个 App，再回来它还在列表里，符合直觉
+            result += TombstoneEntry(pkg, info.lastResumedMs, alive)
+            seen += pkg
+        }
+
+        // 3b. 进程活着但事件流里没有它的（权限没开 / 超出回放窗口 / 没有启动记录）
+        //     用涂鸦OS 自己的启动记录补时间戳，没有就当作刚出现
+        if (state.isEmpty()) {
+            for (pkg in alivePackages) {
+                if (pkg == context.packageName || pkg in dismissedPackages || pkg in seen) continue
+                if (installedPackages.isNotEmpty() && pkg !in installedPackages) continue
+                // 没有权限时只能靠进程列表。系统进程（android / systemui 等）不在 installedPackages 里，自动过滤
+                result += TombstoneEntry(pkg, sessionTimestamps[pkg] ?: 0L, true)
+                seen += pkg
+            }
+        }
+
+        // 按最近一次回到后台的时间倒序
+        _entries.value = result.sortedByDescending { it.lastActiveTimeMs }
     }
 
-    private fun queryUsageRecent(installedPackages: Set<String>): Map<String, Long> {
+    // ---------------------------------------------------------------------
+
+    private class ForegroundInfo(
+        var isBackground: Boolean = false,
+        var lastResumedMs: Long = 0L,
+        var lastPausedMs: Long = 0L
+    )
+
+    /**
+     * 回放 UsageEvents，返回每个包名当前是否处于后台。
+     * 一个 App 被打开 → resumed；切走 → paused。如果最后一次事件是 paused，它就在后台。
+     */
+    private fun replayForegroundState(startTime: Long, endTime: Long): Map<String, ForegroundInfo> {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return emptyMap()
-        val now = System.currentTimeMillis()
-        val start = now - 24L * 60L * 60L * 1000L // 最近 24 小时
-        val stats = runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now)
-        }.getOrNull().orEmpty()
+        val map = HashMap<String, ForegroundInfo>()
 
-        val result = mutableMapOf<String, Long>()
-        for (s in stats) {
-            val pkg = s.packageName ?: continue
-            if (pkg == context.packageName) continue
-            if (pkg in dismissedPackages) continue
-            if (installedPackages.isNotEmpty() && pkg !in installedPackages) continue
-            if (s.lastTimeUsed > 0L) {
-                val prev = result[pkg] ?: 0L
-                if (s.lastTimeUsed > prev) result[pkg] = s.lastTimeUsed
+        runCatching {
+            val events: UsageEvents = usm.queryEvents(startTime, endTime)
+            val ev = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev)
+                val pkg = ev.packageName ?: continue
+                if (pkg == context.packageName) continue
+                val info = map.getOrPut(pkg) { ForegroundInfo() }
+                when (ev.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED,
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                        info.isBackground = false
+                        info.lastResumedMs = ev.timeStamp
+                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                        info.isBackground = true
+                        info.lastPausedMs = ev.timeStamp
+                    }
+                }
             }
         }
-        return result
+        return map
     }
 
-    private fun rebuildFromMerged(usageMap: Map<String, Long>) {
-        val now = System.currentTimeMillis()
-        val merged = mutableMapOf<String, Long>()
-        usageMap.forEach { (k, v) -> merged[k] = v }
-        sessionTimestamps.forEach { (k, v) ->
-            val prev = merged[k] ?: 0L
-            if (v > prev) merged[k] = v
-        }
-        val sorted = merged.entries
-            .filter { it.key !in dismissedPackages }
-            .sortedByDescending { it.value }
-            .map { (pkg, ts) ->
-                TombstoneEntry(
-                    packageName = pkg,
-                    lastActiveTimeMs = ts,
-                    isRecentWarm = (now - ts) <= 5L * 60L * 1000L
-                )
-            }
-        _entries.value = sorted
+    companion object {
+        private const val LOOKBACK_MS = 30L * 60L * 1000L
     }
 }

@@ -66,7 +66,7 @@ private fun magnifyScale(pointerY: Float, centerY: Float?, radiusPx: Float): Flo
  * 右侧竖向墓碑栏（安卓后台任务栏）：
  * - 宽度严格与左侧 Dock 一致 (62dp)
  * - 无数量限制，超出屏幕时通过上下流畅滑动查看
- * - 活跃热态应用亮薄荷绿点，墓碑休眠态亮柔和灰/芥末点
+ * - 只显示真实后台：被切到后台且进程仍存活的应用（绿点）；进程已被系统回收的标灰
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -232,11 +232,11 @@ fun RightTombstoneBar(
                                             }
                                         }
 
-                                        // 后台热态 / 墓碑休眠指示点
-                                        val statusColor = if (entry.isRecentWarm) {
+                                        // 指示点：绿 = 进程仍在后台存活（真墓碑）；灰 = 已被系统回收
+                                        val statusColor = if (entry.isProcessAlive) {
                                             palette.accentMint
                                         } else {
-                                            palette.accentMustard
+                                            palette.inkSecondary.copy(alpha = 0.45f)
                                         }
                                         Box(
                                             modifier = Modifier

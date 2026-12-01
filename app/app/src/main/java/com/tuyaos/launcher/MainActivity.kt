@@ -220,6 +220,14 @@ private fun TuyaDesktopRoot(
         tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
     }
 
+    // 墓碑栏实时刷新：每 2 秒重新核对前后台状态与进程存活，桌面停留时看到的就是真实后台
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2000L)
+            tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
+        }
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             statsMonitor.sample()
