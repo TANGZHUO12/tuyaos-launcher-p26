@@ -24,13 +24,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,13 +44,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuyaos.launcher.R
 import com.tuyaos.launcher.data.DesktopItem
+import com.tuyaos.launcher.data.DesktopRepository
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
+import java.io.File
 
 /**
  * 中间涂鸦OS文件桌面：
  * - 严格 4 列规范网格自动整理对齐，绝不散乱偏移
- * - 仅放文件夹和文件快捷方式（不放应用图标）
- * - 极简留白：无多余中央提示文字，底部仅保留「+ 新建文件夹」与「从访达添加文件」
+ * - 直接存放真实文件夹与真实文件（/storage/emulated/0/TuyaOS/Desktop），同时兼容旧快捷方式
+ * - 点击 .md / .txt 文件直接弹出非全屏预览批注编辑器
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -61,8 +60,10 @@ fun DesktopCanvas(
     items: List<DesktopItem>,
     onOpenFolder: (String) -> Unit,
     onOpenFile: (DesktopItem) -> Unit,
+    onOpenFileExternal: (DesktopItem) -> Unit,
     onCreateFolder: (String) -> Unit,
-    onOpenFinderToPin: () -> Unit,
+    onCreateDocument: (String, String) -> Unit, // (name, ext: "md"|"txt")
+    onOpenFinderToAdd: () -> Unit,
     onRenameItem: (DesktopItem, String) -> Unit,
     onRemoveItem: (DesktopItem, Boolean) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
@@ -70,6 +71,7 @@ fun DesktopCanvas(
 ) {
     val palette = LocalTuyaPalette.current
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showCreateDocDialog by remember { mutableStateOf(false) }
     var renamingItem by remember { mutableStateOf<DesktopItem?>(null) }
     var desktopBlankMenu by remember { mutableStateOf(false) }
 
@@ -96,6 +98,9 @@ fun DesktopCanvas(
             ) {
                 itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                     var itemMenuOpen by remember(item.id) { mutableStateOf(false) }
+                    val isEditableDoc = remember(item.path, item.isDirectory) {
+                        !item.isDirectory && DesktopRepository.isEditableTextFile(File(item.path))
+                    }
                     Box(contentAlignment = Alignment.TopCenter) {
                         Column(
                             modifier = Modifier
@@ -133,11 +138,16 @@ fun DesktopCanvas(
                                     }
                                 }
                                 if (!item.isDirectory && item.extension.isNotEmpty()) {
+                                    val extBg = when (item.extension) {
+                                        "md", "markdown" -> palette.accentCobalt
+                                        "txt" -> palette.accentMint
+                                        else -> palette.inkPrimary.copy(alpha = 0.82f)
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(palette.inkPrimary.copy(alpha = 0.82f))
+                                            .background(extBg)
                                             .padding(horizontal = 3.dp, vertical = 1.dp)
                                     ) {
                                         Text(
@@ -174,12 +184,29 @@ fun DesktopCanvas(
                             modifier = Modifier.background(palette.surfaceCard)
                         ) {
                             DropdownMenuItem(
-                                text = { Text(if (item.isDirectory) "在访达中打开" else "打开文件", color = palette.inkPrimary, fontSize = 12.sp) },
+                                text = {
+                                    Text(
+                                        when {
+                                            item.isDirectory -> "在访达中打开"
+                                            isEditableDoc -> "浮窗预览 / 批注"
+                                            else -> "打开文件"
+                                        },
+                                        color = palette.inkPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isEditableDoc) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
                                 onClick = {
                                     itemMenuOpen = false
                                     if (item.isDirectory) onOpenFolder(item.path) else onOpenFile(item)
                                 }
                             )
+                            if (isEditableDoc) {
+                                DropdownMenuItem(
+                                    text = { Text("用其他应用打开", color = palette.inkSecondary, fontSize = 11.sp) },
+                                    onClick = { itemMenuOpen = false; onOpenFileExternal(item) }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("重命名", color = palette.inkPrimary, fontSize = 12.sp) },
                                 onClick = { itemMenuOpen = false; renamingItem = item }
@@ -215,16 +242,17 @@ fun DesktopCanvas(
             }
         }
 
-        // 底部仅保留最核心的两个清爽按钮
+        // 底部清爽工具栏：新建文件夹 / 新建文档 / 直接从访达复制真实文件到桌面
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SmallGraffitiChip("+ 新建文件夹", palette.accentMustard) { showCreateFolderDialog = true }
-            SmallGraffitiChip("从访达添加文件", palette.accentCobalt) { onOpenFinderToPin() }
+            SmallGraffitiChip("+ 文件夹", palette.accentMustard) { showCreateFolderDialog = true }
+            SmallGraffitiChip("+ 文档", palette.accentMint) { showCreateDocDialog = true }
+            SmallGraffitiChip("从访达添加", palette.accentCobalt) { onOpenFinderToAdd() }
         }
 
         Box(modifier = Modifier.align(Alignment.Center)) {
@@ -238,8 +266,12 @@ fun DesktopCanvas(
                     onClick = { desktopBlankMenu = false; showCreateFolderDialog = true }
                 )
                 DropdownMenuItem(
-                    text = { Text("从访达添加文件", color = palette.accentCobalt, fontSize = 12.sp) },
-                    onClick = { desktopBlankMenu = false; onOpenFinderToPin() }
+                    text = { Text("新建文档 (.md / .txt)", color = palette.accentMint, fontSize = 12.sp) },
+                    onClick = { desktopBlankMenu = false; showCreateDocDialog = true }
+                )
+                DropdownMenuItem(
+                    text = { Text("从访达添加真实文件", color = palette.accentCobalt, fontSize = 12.sp) },
+                    onClick = { desktopBlankMenu = false; onOpenFinderToAdd() }
                 )
             }
         }
@@ -254,6 +286,16 @@ fun DesktopCanvas(
             onConfirm = { name ->
                 showCreateFolderDialog = false
                 onCreateFolder(name)
+            }
+        )
+    }
+
+    if (showCreateDocDialog) {
+        CreateDocDialog(
+            onDismiss = { showCreateDocDialog = false },
+            onConfirm = { name, ext ->
+                showCreateDocDialog = false
+                onCreateDocument(name, ext)
             }
         )
     }
@@ -273,6 +315,62 @@ fun DesktopCanvas(
 }
 
 @Composable
+fun CreateDocDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, ext: String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var name by remember { mutableStateOf("") }
+    var ext by remember { mutableStateOf("md") }
+
+    TuyaSketchDialog(
+        title = "新建文档",
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(8.dp))
+            TuyaDialogActionButton(
+                text = "创建并打开",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim(), ext) }
+            )
+        }
+    ) {
+        TuyaSketchTextField(
+            value = name,
+            onValueChange = { name = it },
+            placeholder = "例如：读书笔记"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("md" to "Markdown (.md)", "txt" to "纯文本 (.txt)").forEach { (value, label) ->
+                val selected = ext == value
+                val accent = if (value == "md") palette.accentCobalt else palette.accentMint
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) accent.copy(alpha = 0.22f) else palette.inkPrimary.copy(alpha = 0.05f))
+                        .border(
+                            width = if (selected) 1.4.dp else 1.dp,
+                            color = if (selected) accent else palette.divider,
+                            shape = RoundedCornerShape(9.dp)
+                        )
+                        .clickable { ext = value }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = palette.inkPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SmallGraffitiChip(
     text: String,
     accent: androidx.compose.ui.graphics.Color,
@@ -286,7 +384,7 @@ fun SmallGraffitiChip(
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -316,27 +414,25 @@ fun TextInputDialog(
 ) {
     val palette = LocalTuyaPalette.current
     var text by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.surfaceCard,
-        title = { Text(title, color = palette.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                placeholder = { Text(placeholder, fontSize = 12.sp) }
+
+    TuyaSketchDialog(
+        title = title,
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(8.dp))
+            TuyaDialogActionButton(
+                text = "确定",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (text.isNotBlank()) onConfirm(text.trim()) }
             )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (text.isNotBlank()) onConfirm(text.trim()) }) {
-                Text("确定", color = palette.accentCobalt, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", color = palette.inkSecondary)
-            }
         }
-    )
+    ) {
+        TuyaSketchTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = placeholder
+        )
+    }
 }

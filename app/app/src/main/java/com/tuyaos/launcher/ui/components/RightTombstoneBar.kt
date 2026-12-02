@@ -53,7 +53,7 @@ import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 import kotlin.math.abs
 import kotlin.math.exp
 
-/** 与左侧 Dock 相同的高斯放大曲线：光标离图标中心越近放得越大，超出 1.4 倍半径恢复原大小。 */
+/** 与右侧 Dock 相同的高斯放大曲线：光标离图标中心越近放得越大，超出 1.4 倍半径恢复原大小。 */
 private fun magnifyScale(pointerY: Float, centerY: Float?, radiusPx: Float): Float {
     if (pointerY.isNaN() || centerY == null) return 1.0f
     val d = abs(pointerY - centerY)
@@ -63,10 +63,10 @@ private fun magnifyScale(pointerY: Float, centerY: Float?, radiusPx: Float): Flo
 }
 
 /**
- * 右侧竖向「最近访问」栏：
- * - 宽度严格与左侧 Dock 一致 (62dp)
+ * 左侧竖向「最近访问」栏：
+ * - 宽度严格与右侧 Dock 一致 (62dp)
  * - 无数量上限，超出屏幕时通过上下流畅滑动查看
- * - 按最近访问时间倒序实时显示你打开过的应用（排除涂鸦OS自身），支持悬停放大
+ * - 按最近访问时间倒序实时显示你打开过的应用（排除涂鸦OS自身），支持悬停向右放大
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -82,15 +82,15 @@ fun RightTombstoneBar(
     val palette = LocalTuyaPalette.current
     val density = LocalDensity.current
 
-    // 与左侧 Dock 相同的悬停放大：光标 X 落在最近访问栏范围内时，用光标 Y 算每个图标的高斯放大
+    // 与右侧 Dock 相同的悬停放大：光标 X 落在左侧最近访问栏范围内时，用光标 Y 算每个图标的高斯放大
     var pointerRootY by remember { mutableFloatStateOf(Float.NaN) }
     var barRootLeft by remember { mutableFloatStateOf(0f) }
     var barRootRight by remember { mutableFloatStateOf(200f) }
 
     DisposableEffect(Unit) {
         val listener: (Float, Float, Boolean) -> Unit = { cx, cy, visible ->
-            val hoverBand = barRootLeft - with(density) { 26.dp.toPx() }
-            pointerRootY = if (visible && cx in hoverBand..barRootRight) cy else Float.NaN
+            val hoverBand = barRootRight + with(density) { 26.dp.toPx() }
+            pointerRootY = if (visible && cx in barRootLeft..hoverBand) cy else Float.NaN
         }
         CursorStateBus.addListener(listener)
         onDispose { CursorStateBus.removeListener(listener) }
@@ -197,8 +197,8 @@ fun RightTombstoneBar(
                                             .graphicsLayer {
                                                 scaleX = scale
                                                 scaleY = scale
-                                                // 右侧栏放大后向左推，与左侧 Dock 向右推对称
-                                                translationX = -(scale - 1f) * 30f
+                                                // 左侧栏放大后向右推，与右侧 Dock 向左推对称
+                                                translationX = (scale - 1f) * 30f
                                             }
                                             .size(42.dp)
                                             .clip(RoundedCornerShape(11.dp))

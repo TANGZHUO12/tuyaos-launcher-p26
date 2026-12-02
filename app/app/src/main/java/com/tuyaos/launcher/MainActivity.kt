@@ -58,6 +58,7 @@ import com.tuyaos.launcher.ui.components.LeftDockBar
 import com.tuyaos.launcher.ui.components.MacNotificationStack
 import com.tuyaos.launcher.ui.components.RightTombstoneBar
 import com.tuyaos.launcher.ui.components.SettingsOverlay
+import com.tuyaos.launcher.ui.components.TextPreviewEditorOverlay
 import com.tuyaos.launcher.ui.components.TopMenuBar
 import com.tuyaos.launcher.ui.theme.TuyaTheme
 import kotlinx.coroutines.delay
@@ -125,7 +126,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        // 当无障碍服务尚未启动时，在涂鸦OS桌面内也能即时响应黑莓 touch_kbd 鼠标移动事件
         val src = ev.source
         val isPadOrMouse = (src and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
             (src and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD
@@ -175,13 +175,15 @@ private fun TuyaDesktopRoot(
     val settings = TuyaApp.instance.settings
     val config by settings.config.collectAsState()
     val installedApps by appRepo.apps.collectAsState()
-    val tombstoneEntries by tombstoneRepo.entries.collectAsState()
+    val recentEntries by tombstoneRepo.entries.collectAsState()
     val desktopItems by desktopRepo.items.collectAsState()
     val notifications by TuyaNotificationBus.notifications.collectAsState()
 
     val scope = rememberCoroutineScope()
     var activeOverlay by remember { mutableStateOf(ActiveOverlay.NONE) }
     var finderTargetPath by remember { mutableStateOf(desktopRepo.getDesktopRootDir().absolutePath) }
+    var finderAddToDesktopMode by remember { mutableStateOf(false) }
+    var previewEditorFile by remember { mutableStateOf<File?>(null) }
     var notificationCenterOpen by remember { mutableStateOf(false) }
     var permissionSummary by remember { mutableStateOf(permissionManager.inspect()) }
 
@@ -196,6 +198,7 @@ private fun TuyaDesktopRoot(
 
     BackHandler(enabled = true) {
         when {
+            previewEditorFile != null -> previewEditorFile = null
             notificationCenterOpen -> notificationCenterOpen = false
             activeOverlay != ActiveOverlay.NONE -> activeOverlay = ActiveOverlay.NONE
             else -> Unit
@@ -220,7 +223,7 @@ private fun TuyaDesktopRoot(
         tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
     }
 
-    // 右侧最近访问栏实时刷新：每 2 秒同步最新使用记录
+    // 左侧最近访问栏实时刷新：每 2 秒同步最新使用记录
     LaunchedEffect(Unit) {
         while (true) {
             delay(2000L)
@@ -246,7 +249,6 @@ private fun TuyaDesktopRoot(
         config.dockPackages.mapNotNull { appMap[it] }
     }
 
-    // 加载当前壁纸（支持内置双涂鸦壁纸与用户自定义壁纸）
     val customWallpaperBitmap = remember(config.activeWallpaperId) {
         if (config.activeWallpaperId.startsWith(WallpaperRepository.CUSTOM_PREFIX)) {
             val path = config.activeWallpaperId.removePrefix(WallpaperRepository.CUSTOM_PREFIX)
@@ -265,7 +267,7 @@ private fun TuyaDesktopRoot(
 
     TuyaTheme(darkTheme = config.darkTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. 壁纸底图（自定义或内置素雅涂鸦壁纸）
+            // 1. 壁纸底图
             if (customWallpaperBitmap != null) {
                 Image(
                     bitmap = customWallpaperBitmap,
@@ -287,7 +289,7 @@ private fun TuyaDesktopRoot(
                 )
             }
 
-            // 2. macOS 级三栏桌面结构
+            // 2. macOS 级三栏桌面结构：左侧「最近访问」 | 中间「文件桌面」 | 右侧「Dock」
             Column(modifier = Modifier.fillMaxSize()) {
                 TopMenuBar(
                     statsFlow = statsMonitor.stats,
@@ -319,44 +321,49 @@ private fun TuyaDesktopRoot(
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    LeftDockBar(
-                        dockApps = dockApps,
-                        maxUserApps = config.dockMaxUserApps,
-                        onOpenAppDrawer = {
-                            notificationCenterOpen = false
-                            activeOverlay = ActiveOverlay.APP_DRAWER
-                        },
-                        onOpenFinder = {
-                            notificationCenterOpen = false
-                            finderTargetPath = desktopRepo.getDesktopRootDir().absolutePath
-                            activeOverlay = ActiveOverlay.FINDER
-                        },
+                    // 左侧：竖向「最近访问」栏（与 Dock 同宽 62dp，无数量上限，悬停向右放大）
+                    RightTombstoneBar(
+                        entries = recentEntries,
+                        appLookup = { appMap[it] },
                         onLaunchApp = { launchApp(it) },
-                        onUnpinApp = { pkg ->
-                            settings.update { it.copy(dockPackages = it.dockPackages - pkg) }
-                        },
+                        onDismissEntry = { tombstoneRepo.dismiss(it) },
                         onOpenAppInfo = { permissionManager.openAppDetails(it) },
-                        onOpenSettings = {
-                            permissionSummary = permissionManager.inspect()
-                            activeOverlay = ActiveOverlay.SETTINGS
-                        }
+                        onClearAll = { tombstoneRepo.clearAll() }
                     )
 
-                    // 中间 4 列严格对齐的文件桌面
+                    // 中间：4 列规范网格文件桌面（直接存放真实文件/文件夹，点 MD/TXT 弹非全屏编辑器）
                     DesktopCanvas(
                         items = desktopItems,
                         onOpenFolder = { path ->
                             finderTargetPath = path
+                            finderAddToDesktopMode = false
                             activeOverlay = ActiveOverlay.FINDER
                         },
                         onOpenFile = { item ->
+                            val target = File(item.path)
+                            if (DesktopRepository.isEditableTextFile(target)) {
+                                previewEditorFile = target
+                            } else {
+                                desktopRepo.openFileWithSystem(target)
+                            }
+                        },
+                        onOpenFileExternal = { item ->
                             desktopRepo.openFileWithSystem(File(item.path))
                         },
                         onCreateFolder = { name ->
                             scope.launch { desktopRepo.createDesktopFolder(name) }
                         },
-                        onOpenFinderToPin = {
+                        onCreateDocument = { name, ext ->
+                            scope.launch {
+                                val created = desktopRepo.createDesktopTextFile(name, ext)
+                                if (created != null) {
+                                    previewEditorFile = created
+                                }
+                            }
+                        },
+                        onOpenFinderToAdd = {
                             finderTargetPath = android.os.Environment.getExternalStorageDirectory().absolutePath
+                            finderAddToDesktopMode = true
                             activeOverlay = ActiveOverlay.FINDER
                         },
                         onRenameItem = { item, newName ->
@@ -371,18 +378,34 @@ private fun TuyaDesktopRoot(
                         modifier = Modifier.weight(1f)
                     )
 
-                    RightTombstoneBar(
-                        entries = tombstoneEntries,
-                        appLookup = { appMap[it] },
+                    // 右侧：竖向 macOS 级 Dock 栏（应用库 + 访达 + 常用应用，悬停向左放大）
+                    LeftDockBar(
+                        dockApps = dockApps,
+                        maxUserApps = config.dockMaxUserApps,
+                        onOpenAppDrawer = {
+                            notificationCenterOpen = false
+                            activeOverlay = ActiveOverlay.APP_DRAWER
+                        },
+                        onOpenFinder = {
+                            notificationCenterOpen = false
+                            finderTargetPath = desktopRepo.getDesktopRootDir().absolutePath
+                            finderAddToDesktopMode = false
+                            activeOverlay = ActiveOverlay.FINDER
+                        },
                         onLaunchApp = { launchApp(it) },
-                        onDismissEntry = { tombstoneRepo.dismiss(it) },
+                        onUnpinApp = { pkg ->
+                            settings.update { it.copy(dockPackages = it.dockPackages - pkg) }
+                        },
                         onOpenAppInfo = { permissionManager.openAppDetails(it) },
-                        onClearAll = { tombstoneRepo.clearAll() }
+                        onOpenSettings = {
+                            permissionSummary = permissionManager.inspect()
+                            activeOverlay = ActiveOverlay.SETTINGS
+                        }
                     )
                 }
             }
 
-            // 3. macOS 风格右上角通知横幅 & 通知中心
+            // 3. macOS 风格右上角通知横幅 & 通知中心（位于右侧 Dock 内侧、顶条正下方）
             MacNotificationStack(
                 notifications = notifications,
                 centerOpen = notificationCenterOpen,
@@ -442,10 +465,16 @@ private fun TuyaDesktopRoot(
                         initialPath = finderTargetPath,
                         desktopRootDir = desktopRepo.getDesktopRootDir(),
                         hasAllFilesAccess = desktopRepo.hasAllFilesAccess(),
+                        addToDesktopMode = finderAddToDesktopMode,
                         onRequestFilePermission = {
                             permissionManager.openSettingFor(PermissionManager.ID_ALL_FILES)
                         },
+                        onOpenTextPreview = { file ->
+                            previewEditorFile = file
+                        },
                         onOpenWithSystem = { file -> desktopRepo.openFileWithSystem(file) },
+                        onCopyToDesktop = { file -> desktopRepo.copyToDesktop(file) != null },
+                        onMoveToDesktop = { file -> desktopRepo.moveToDesktop(file) != null },
                         onPinToDesktop = { file ->
                             scope.launch { desktopRepo.addShortcutToDesktop(file) }
                         },
@@ -481,7 +510,22 @@ private fun TuyaDesktopRoot(
                 ActiveOverlay.NONE -> Unit
             }
 
-            // 5. 桌面内本地涂鸦手绘箭头光标（当无障碍全局层尚未启动时自动兜底展示，开启后无缝互斥）
+            // 5. 非全屏浮窗文本预览与批注编辑器（MD / TXT，可盖在桌面或访达上方）
+            previewEditorFile?.let { editingFile ->
+                TextPreviewEditorOverlay(
+                    file = editingFile,
+                    onOpenWithSystem = { f -> desktopRepo.openFileWithSystem(f) },
+                    onSaved = {
+                        scope.launch { desktopRepo.refresh() }
+                    },
+                    onClose = {
+                        previewEditorFile = null
+                        scope.launch { desktopRepo.refresh() }
+                    }
+                )
+            }
+
+            // 6. 桌面内本地涂鸦手绘箭头光标（当无障碍全局层尚未启动时自动兜底展示）
             if (config.touchpadEngineEnabled && config.showVirtualCursor && TuyaInputService.instance == null) {
                 LocalGraffitiCursorLayer(cursorStyle = config.cursorStyle)
             }

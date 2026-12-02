@@ -41,7 +41,7 @@ class DesktopRepository(
 
     fun getDesktopRootDir(): File {
         val dir = if (hasAllFilesAccess()) {
-            // 规范独立路径：/storage/emulated/0/TuyaOS/Desktop，清晰不污染根目录也不混入其他文档
+            // 规范独立路径：/storage/emulated/0/TuyaOS/Desktop，真实文件与文件夹直接存放在这里
             File(Environment.getExternalStorageDirectory(), "TuyaOS/Desktop")
         } else {
             File(context.getExternalFilesDir(null) ?: context.filesDir, "TuyaOS/Desktop")
@@ -110,19 +110,84 @@ class DesktopRepository(
         ok
     }
 
-    suspend fun createDesktopNoteFile(name: String, content: String = ""): Boolean = withContext(Dispatchers.IO) {
+    /** 直接在桌面目录创建真实 .md 或 .txt 文件并返回该文件（方便立即用浮窗编辑器打开） */
+    suspend fun createDesktopTextFile(
+        name: String,
+        defaultExtension: String = "md",
+        initialContent: String = ""
+    ): File? = withContext(Dispatchers.IO) {
         val cleanBase = name.trim().replace("/", "_")
-        if (cleanBase.isEmpty()) return@withContext false
-        val finalName = if (cleanBase.contains('.')) cleanBase else "$cleanBase.txt"
-        val target = File(getDesktopRootDir(), finalName)
+        if (cleanBase.isEmpty()) return@withContext null
+        val lower = cleanBase.lowercase()
+        val finalName = if (lower.endsWith(".md") || lower.endsWith(".txt")) {
+            cleanBase
+        } else {
+            "$cleanBase.$defaultExtension"
+        }
+        val target = resolveUniqueTarget(getDesktopRootDir(), finalName)
         val ok = runCatching {
-            if (!target.exists()) {
-                target.writeText(content)
-                true
-            } else false
+            target.writeText(initialContent, Charsets.UTF_8)
+            true
         }.getOrDefault(false)
-        if (ok) refresh()
-        ok
+        if (ok) {
+            refresh()
+            target
+        } else null
+    }
+
+    /** 将真实文件或整个文件夹直接复制到桌面目录 (/TuyaOS/Desktop) */
+    suspend fun copyToDesktop(source: File): File? = withContext(Dispatchers.IO) {
+        if (!source.exists()) return@withContext null
+        val root = getDesktopRootDir()
+        // 避免把桌面目录复制到自身内部
+        if (source.canonicalPath == root.canonicalPath ||
+            root.canonicalPath.startsWith(source.canonicalPath + File.separator)
+        ) {
+            return@withContext null
+        }
+        val dst = resolveUniqueTarget(root, source.name)
+        val ok = runCatching {
+            if (source.isDirectory) {
+                source.copyRecursively(dst, overwrite = false)
+            } else {
+                source.copyTo(dst, overwrite = false)
+                true
+            }
+        }.getOrDefault(false)
+        if (ok) {
+            refresh()
+            dst
+        } else null
+    }
+
+    /** 将真实文件或整个文件夹直接移动到桌面目录 (/TuyaOS/Desktop) */
+    suspend fun moveToDesktop(source: File): File? = withContext(Dispatchers.IO) {
+        if (!source.exists()) return@withContext null
+        val root = getDesktopRootDir()
+        if (source.parentFile?.canonicalPath == root.canonicalPath) return@withContext source
+        if (source.canonicalPath == root.canonicalPath ||
+            root.canonicalPath.startsWith(source.canonicalPath + File.separator)
+        ) {
+            return@withContext null
+        }
+        val dst = resolveUniqueTarget(root, source.name)
+        val ok = runCatching {
+            if (source.renameTo(dst)) {
+                true
+            } else {
+                val copied = if (source.isDirectory) {
+                    source.copyRecursively(dst, overwrite = false)
+                } else {
+                    source.copyTo(dst, overwrite = false)
+                    true
+                }
+                if (copied) source.deleteRecursively() else false
+            }
+        }.getOrDefault(false)
+        if (ok) {
+            refresh()
+            dst
+        } else null
     }
 
     suspend fun addShortcutToDesktop(targetFile: File, customName: String? = null) = withContext(Dispatchers.IO) {
@@ -203,7 +268,27 @@ class DesktopRepository(
         }.getOrDefault(false)
     }
 
+    private fun resolveUniqueTarget(dir: File, fileName: String): File {
+        var candidate = File(dir, fileName)
+        if (!candidate.exists()) return candidate
+        val dot = fileName.lastIndexOf('.')
+        val base = if (dot > 0) fileName.substring(0, dot) else fileName
+        val ext = if (dot > 0) fileName.substring(dot) else ""
+        var idx = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$base($idx)$ext")
+            idx++
+        }
+        return candidate
+    }
+
     companion object {
+        fun isEditableTextFile(file: File): Boolean {
+            if (file.isDirectory) return false
+            val ext = file.extension.lowercase()
+            return ext in setOf("txt", "md", "markdown") && file.length() <= 2_000_000L
+        }
+
         fun formatFileSize(bytes: Long): String {
             if (bytes < 1024L) return "${bytes}B"
             val kb = bytes / 1024.0

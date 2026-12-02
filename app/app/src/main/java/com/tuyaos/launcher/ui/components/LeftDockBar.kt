@@ -54,11 +54,11 @@ import kotlin.math.abs
 import kotlin.math.exp
 
 /**
- * 左侧竖向 macOS 级 Dock 栏：
- * - 固定宽度 62dp（与右侧最近访问栏严格等宽）
+ * 右侧竖向 macOS 级 Dock 栏：
+ * - 固定宽度 62dp（与左侧最近访问栏严格等宽）
  * - 有数量上限：[第1位 应用库] + [第2位 访达] + 最多 N 个常用应用
  * - 苹果级鱼眼抛物线放大：同时响应鼠标悬停、触摸滑过与涂鸦虚拟光标(CursorStateBus)
- * - 全部缩放与右推动画走 graphicsLayer，零重排、60fps 丝滑低功耗
+ * - 位于屏幕右侧，放大时向左平滑推开，零重排、60fps 丝滑低功耗
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -82,11 +82,11 @@ fun LeftDockBar(
     var dockRootRight by remember { mutableFloatStateOf(200f) }
     val itemCenterYMap = remember { mutableStateMapOf<String, Float>() }
 
-    // 订阅涂鸦虚拟光标位置，让黑莓触控板移动光标扫过左侧 Dock 时丝滑放大！
+    // 订阅涂鸦虚拟光标位置，让黑莓触控板移动光标扫过右侧 Dock 时丝滑放大
     DisposableEffect(Unit) {
         val listener: (Float, Float, Boolean) -> Unit = { cx, cy, visible ->
-            val hoverBand = dockRootRight + with(density) { 26.dp.toPx() }
-            pointerRootY = if (visible && cx >= dockRootLeft && cx <= hoverBand) cy else Float.NaN
+            val hoverBand = dockRootLeft - with(density) { 26.dp.toPx() }
+            pointerRootY = if (visible && cx in hoverBand..dockRootRight) cy else Float.NaN
         }
         CursorStateBus.addListener(listener)
         onDispose { CursorStateBus.removeListener(listener) }
@@ -259,7 +259,8 @@ private fun DockIconSlot(
         label = "dockScale_$slotKey"
     )
 
-    val shiftRightPx = (animScale - 1f) * 32f
+    // 位于屏幕右侧，放大时向左平滑推开
+    val shiftLeftPx = -(animScale - 1f) * 32f
 
     Box(
         modifier = Modifier
@@ -272,7 +273,7 @@ private fun DockIconSlot(
             .graphicsLayer {
                 scaleX = animScale
                 scaleY = animScale
-                translationX = shiftRightPx
+                translationX = shiftLeftPx
             }
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
@@ -319,7 +320,7 @@ private fun DockIconSlot(
         if (accentDot != null) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.CenterEnd)
                     .size(width = 3.dp, height = 10.dp)
                     .clip(CircleShape)
                     .background(accentDot)

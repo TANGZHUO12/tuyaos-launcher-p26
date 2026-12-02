@@ -1,7 +1,7 @@
 # 涂鸦OS · 项目总览
 
 > 为 **Zinwa P26**（黑莓 Passport 复刻机：1440×1440 正方形屏 + 电容触控实体键盘，Android 14）定制的 macOS 级桌面单 App 启动器。
-> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.3.4-p26`
+> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.4.0-p26`
 
 ---
 
@@ -12,8 +12,8 @@ com.tuyaos.launcher
 ├── data/                      数据与系统层
 │   ├── TuyaSettings           配置（灵敏度、壁纸、Dock、分组、桌面快捷方式）
 │   ├── AppRepository          已安装应用、启动
-│   ├── TombstoneRepository    右侧「最近访问」栏（UsageStats + UsageEvents + 启动记录融合，2 秒轮询）
-│   ├── DesktopRepository      桌面文件（/storage/emulated/0/TuyaOS/Desktop）
+│   ├── TombstoneRepository    左侧「最近访问」栏（UsageStats + UsageEvents + 启动记录融合，2 秒轮询）
+│   ├── DesktopRepository      真实文件桌面（/storage/emulated/0/TuyaOS/Desktop，支持复制/移动/新建 MD&TXT）
 │   ├── WallpaperRepository    内置 + 自定义壁纸
 │   ├── SystemStatsMonitor     CPU / GPU / RAM / 信号 / 电量
 │   └── TuyaNotificationService 通知监听（右上角横幅）
@@ -25,9 +25,10 @@ com.tuyaos.launcher
 ├── permissions/
 │   └── PermissionManager      6 项权限巡检、冲突服务检测、切回原生桌面
 └── ui/
-    ├── MainActivity           组装、壁纸、浮窗路由
-    └── components/            TopMenuBar · LeftDockBar · RightTombstoneBar · DesktopCanvas
-                               AppDrawerOverlay · FinderOverlay · SettingsOverlay · NotificationOverlay
+    ├── MainActivity           组装、壁纸、浮窗路由（左最近访问 | 中文件桌面 | 右 Dock）
+    └── components/            TopMenuBar · LeftDockBar(右侧Dock) · RightTombstoneBar(左侧最近访问) · DesktopCanvas
+                               AppDrawerOverlay · FinderOverlay · TextPreviewEditorOverlay · TuyaSketchDialog
+                               SettingsOverlay · NotificationOverlay
 ```
 
 ---

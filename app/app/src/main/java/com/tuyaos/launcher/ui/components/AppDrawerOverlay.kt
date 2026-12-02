@@ -280,9 +280,9 @@ fun AppDrawerOverlay(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (isPinned) "从左侧 Dock 移除"
-                                            else if (dockPackages.size >= dockMaxUserApps) "固定到 Dock（将替换末尾项）"
-                                            else "固定到左侧 Dock",
+                                            if (isPinned) "从右侧 Dock 移除"
+                                            else if (dockPackages.size >= dockMaxUserApps) "固定到右侧 Dock（将替换末尾项）"
+                                            else "固定到右侧 Dock",
                                             color = palette.accentCobalt,
                                             fontSize = 12.sp
                                         )

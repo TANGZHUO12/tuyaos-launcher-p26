@@ -527,7 +527,7 @@ private fun WallpaperSettingsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("左侧 Dock 常用应用上限", color = palette.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text("右侧 Dock 常用应用上限", color = palette.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf(4, 5, 6).forEach { cnt ->
                     SegmentPill("$cnt 个", config.dockMaxUserApps == cnt) {

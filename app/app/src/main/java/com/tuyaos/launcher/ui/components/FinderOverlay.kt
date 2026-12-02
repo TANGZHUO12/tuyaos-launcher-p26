@@ -23,9 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,11 +69,10 @@ private data class ClipboardFile(
 )
 
 /**
- * 涂鸦OS 内置「访达」文件管理器（Dock 第 2 位）
- * 参考 Material Files / Fossify File Manager 架构实践：
- * - 完整 前进 / 后退 / 上级 历史导航栈
- * - 左侧 macOS 风格快捷书签（涂鸦桌面、内部存储、下载、文档、图片）
- * - 清晰区分【点击】（进入目录 / 打开或预览文件）与【长按】（复制/剪切/粘贴/重命名/删除/发送到涂鸦桌面快捷方式）
+ * 涂鸦OS 内置「访达」文件管理器（右侧 Dock 第 2 位）：
+ * - 完整 前进 / 后退 / 上级 历史导航栈 + 左侧快捷书签
+ * - 点击 .md / .txt 文件直接弹出内置非全屏预览批注编辑器
+ * - 长按菜单支持直接「放到桌面（复制）」「移动到桌面」把真实文件/文件夹放进 /TuyaOS/Desktop
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -83,8 +80,12 @@ fun FinderOverlay(
     initialPath: String,
     desktopRootDir: File,
     hasAllFilesAccess: Boolean,
+    addToDesktopMode: Boolean = false,
     onRequestFilePermission: () -> Unit,
+    onOpenTextPreview: (File) -> Unit,
     onOpenWithSystem: (File) -> Unit,
+    onCopyToDesktop: suspend (File) -> Boolean,
+    onMoveToDesktop: suspend (File) -> Boolean,
     onPinToDesktop: (File) -> Unit,
     onClose: () -> Unit
 ) {
@@ -100,12 +101,15 @@ fun FinderOverlay(
     var statusToast by remember { mutableStateOf<String?>(null) }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var showNewDocDialog by remember { mutableStateOf(false) }
     var renamingFile by remember { mutableStateOf<File?>(null) }
-    var previewTextFile by remember { mutableStateOf<Pair<String, String>?>(null) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
 
     val currentPath = history.getOrElse(historyIndex) { desktopRootDir.absolutePath }
     val currentDir = remember(currentPath) { File(currentPath) }
+    val isInsideDesktopDir = remember(currentPath, desktopRootDir) {
+        runCatching { currentDir.canonicalPath == desktopRootDir.canonicalPath }.getOrDefault(false)
+    }
 
     fun navigateTo(path: String) {
         if (path == currentPath) return
@@ -173,14 +177,14 @@ fun FinderOverlay(
             shadowElevation = 10.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // 访达顶部工具条：前进 / 后退 / 上级 / 当前路径 / 新建 / 粘贴 / 关闭
+                // 访达顶部工具条：前进 / 后退 / 上级 / 路径 / 新建目录 / 新建文档 / 粘贴 / 关闭
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surfaceBar)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Image(
                         painter = painterResource(R.drawable.ic_tuya_finder),
@@ -193,14 +197,13 @@ fun FinderOverlay(
                     NavButton("→", enabled = historyIndex < history.lastIndex) { goForward() }
                     NavButton("↑", enabled = currentDir.parentFile?.canRead() == true) { goUp() }
 
-                    // 路径显示栏
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(7.dp))
                             .background(palette.inkPrimary.copy(alpha = 0.06f))
                             .border(1.dp, palette.divider, RoundedCornerShape(7.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = currentPath.replace(extRoot.absolutePath, "内部存储"),
@@ -213,9 +216,10 @@ fun FinderOverlay(
                     }
 
                     SmallGraffitiChip("+目录", palette.accentMustard) { showNewFolderDialog = true }
+                    SmallGraffitiChip("+文档", palette.accentMint) { showNewDocDialog = true }
 
                     clipboard?.let { clip ->
-                        SmallGraffitiChip("粘贴", palette.accentMint) {
+                        SmallGraffitiChip("粘贴", palette.accentCobalt) {
                             scope.launch {
                                 val ok = withContext(Dispatchers.IO) {
                                     runCatching {
@@ -243,7 +247,6 @@ fun FinderOverlay(
                     SmallGraffitiChip("关闭", palette.accentCoral, onClose)
                 }
 
-                // 权限未开时友好提示条
                 if (!hasAllFilesAccess) {
                     Row(
                         modifier = Modifier
@@ -263,9 +266,8 @@ fun FinderOverlay(
                     }
                 }
 
-                // 主体区：左侧快捷侧栏 + 右侧文件列表
+                // 主体区：快捷侧栏 + 目录列表
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    // 左侧书签栏
                     Column(
                         modifier = Modifier
                             .width(96.dp)
@@ -296,10 +298,8 @@ fun FinderOverlay(
                         }
                     }
 
-                    // 竖分隔线
                     Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
 
-                    // 右侧目录内容
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         if (files.isEmpty()) {
                             Box(modifier = Modifier.align(Alignment.Center)) {
@@ -312,6 +312,9 @@ fun FinderOverlay(
                             ) {
                                 items(files, key = { it.absolutePath }) { file ->
                                     var menuOpen by remember(file.absolutePath) { mutableStateOf(false) }
+                                    val isEditableDoc = remember(file.absolutePath) {
+                                        DesktopRepository.isEditableTextFile(file)
+                                    }
                                     Box {
                                         Row(
                                             modifier = Modifier
@@ -323,17 +326,14 @@ fun FinderOverlay(
                                                     onClick = {
                                                         if (file.isDirectory) {
                                                             navigateTo(file.absolutePath)
+                                                        } else if (isEditableDoc) {
+                                                            onOpenTextPreview(file)
                                                         } else {
                                                             val ext = file.extension.lowercase()
-                                                            when {
-                                                                ext in setOf("txt", "md", "json", "log", "xml", "kt", "py", "csv") && file.length() < 200_000 -> {
-                                                                    val content = runCatching { file.readText() }.getOrDefault("(无法读取内容)")
-                                                                    previewTextFile = file.name to content
-                                                                }
-                                                                ext in setOf("png", "jpg", "jpeg", "webp") -> {
-                                                                    previewImageFile = file
-                                                                }
-                                                                else -> onOpenWithSystem(file)
+                                                            if (ext in setOf("png", "jpg", "jpeg", "webp")) {
+                                                                previewImageFile = file
+                                                            } else {
+                                                                onOpenWithSystem(file)
                                                             }
                                                         }
                                                     },
@@ -366,6 +366,29 @@ fun FinderOverlay(
                                                 }
                                                 Text(meta, color = palette.inkSecondary, fontSize = 9.5.sp)
                                             }
+                                            if (addToDesktopMode && !isInsideDesktopDir) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(palette.accentCobalt.copy(alpha = 0.16f))
+                                                        .border(1.dp, palette.accentCobalt.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                                        .clickable {
+                                                            scope.launch {
+                                                                val ok = onCopyToDesktop(file)
+                                                                statusToast = if (ok) "已复制真实文件到涂鸦桌面" else "复制失败"
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "+桌面",
+                                                        color = palette.accentCobalt,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                            }
                                             if (file.isDirectory) {
                                                 Text("›", color = palette.inkSecondary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                             }
@@ -376,14 +399,47 @@ fun FinderOverlay(
                                             onDismissRequest = { menuOpen = false },
                                             modifier = Modifier.background(palette.surfaceCard)
                                         ) {
-                                            DropdownMenuItem(
-                                                text = { Text("发送到涂鸦OS桌面（快捷方式）", color = palette.accentCobalt, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    onPinToDesktop(file)
-                                                    statusToast = "已添加到涂鸦OS桌面快捷方式"
-                                                }
-                                            )
+                                            if (!isInsideDesktopDir) {
+                                                DropdownMenuItem(
+                                                    text = { Text("放到桌面（复制真实文件）", color = palette.accentCobalt, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        scope.launch {
+                                                            val ok = onCopyToDesktop(file)
+                                                            statusToast = if (ok) "已复制到涂鸦桌面" else "复制失败"
+                                                        }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("移动到桌面", color = palette.accentMint, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        scope.launch {
+                                                            val ok = onMoveToDesktop(file)
+                                                            if (ok) {
+                                                                statusToast = "已移动到涂鸦桌面"
+                                                                reloadTick++
+                                                            } else {
+                                                                statusToast = "移动失败"
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("创建桌面快捷方式", color = palette.inkSecondary, fontSize = 11.sp) },
+                                                    onClick = {
+                                                        menuOpen = false
+                                                        onPinToDesktop(file)
+                                                        statusToast = "已创建桌面快捷方式"
+                                                    }
+                                                )
+                                            }
+                                            if (isEditableDoc) {
+                                                DropdownMenuItem(
+                                                    text = { Text("浮窗预览 / 批注", color = palette.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                                    onClick = { menuOpen = false; onOpenTextPreview(file) }
+                                                )
+                                            }
                                             if (!file.isDirectory) {
                                                 DropdownMenuItem(
                                                     text = { Text("使用其他应用打开", color = palette.inkPrimary, fontSize = 12.sp) },
@@ -470,6 +526,32 @@ fun FinderOverlay(
         )
     }
 
+    if (showNewDocDialog) {
+        CreateDocDialog(
+            onDismiss = { showNewDocDialog = false },
+            onConfirm = { name, ext ->
+                showNewDocDialog = false
+                scope.launch {
+                    val lower = name.lowercase()
+                    val finalName = if (lower.endsWith(".md") || lower.endsWith(".txt")) name else "$name.$ext"
+                    val target = File(currentDir, finalName)
+                    val created = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (!target.exists()) target.writeText("", Charsets.UTF_8)
+                            target
+                        }.getOrNull()
+                    }
+                    if (created != null) {
+                        reloadTick++
+                        onOpenTextPreview(created)
+                    } else {
+                        statusToast = "创建失败"
+                    }
+                }
+            }
+        )
+    }
+
     renamingFile?.let { target ->
         TextInputDialog(
             title = "重命名",
@@ -489,59 +571,39 @@ fun FinderOverlay(
         )
     }
 
-    previewTextFile?.let { (name, content) ->
-        AlertDialog(
-            onDismissRequest = { previewTextFile = null },
-            containerColor = palette.surfaceCard,
-            title = { Text(name, color = palette.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Box(modifier = Modifier.height(260.dp).verticalScroll(rememberScrollState())) {
-                    Text(content, color = palette.inkPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { previewTextFile = null }) {
-                    Text("关闭", color = palette.accentCobalt)
-                }
-            }
-        )
-    }
-
     previewImageFile?.let { imgFile ->
         val bmp = remember(imgFile.absolutePath) {
             runCatching { BitmapFactory.decodeFile(imgFile.absolutePath)?.asImageBitmap() }.getOrNull()
         }
-        AlertDialog(
-            onDismissRequest = { previewImageFile = null },
-            containerColor = palette.surfaceCard,
-            title = { Text(imgFile.name, color = palette.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = imgFile.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(8.dp))
-                    )
-                } else {
-                    Text("无法预览该图片", color = palette.inkSecondary)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val f = imgFile
-                    previewImageFile = null
-                    onOpenWithSystem(f)
-                }) {
-                    Text("用系统相册打开", color = palette.accentCobalt)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { previewImageFile = null }) {
-                    Text("关闭", color = palette.inkSecondary)
-                }
+        TuyaSketchDialog(
+            title = imgFile.name,
+            onDismiss = { previewImageFile = null },
+            actions = {
+                TuyaDialogActionButton("关闭", onClick = { previewImageFile = null })
+                Spacer(Modifier.width(8.dp))
+                TuyaDialogActionButton(
+                    text = "系统相册打开",
+                    accent = palette.accentCobalt,
+                    filled = true,
+                    onClick = {
+                        val f = imgFile
+                        previewImageFile = null
+                        onOpenWithSystem(f)
+                    }
+                )
             }
-        )
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = imgFile.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(8.dp))
+                )
+            } else {
+                Text("无法预览该图片", color = palette.inkSecondary, fontSize = 12.sp)
+            }
+        }
     }
 }
 
