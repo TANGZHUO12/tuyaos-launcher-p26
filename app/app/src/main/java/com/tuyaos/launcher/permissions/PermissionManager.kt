@@ -68,8 +68,8 @@ class PermissionManager(private val context: Context) {
             ),
             PermissionItemStatus(
                 id = ID_USAGE_STATS,
-                title = "使用情况访问权限（右侧墓碑栏）",
-                subtitle = "读取系统近期后台应用列表，让右侧墓碑栏显示完整后台记录",
+                title = "使用情况访问权限（右侧最近访问栏）",
+                subtitle = "读取系统近期使用记录，让右侧最近访问栏实时同步你打开过的应用",
                 granted = usageStats,
                 required = false,
                 actionLabel = if (usageStats) "已授权" else "去授权"

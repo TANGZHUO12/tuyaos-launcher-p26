@@ -63,10 +63,10 @@ private fun magnifyScale(pointerY: Float, centerY: Float?, radiusPx: Float): Flo
 }
 
 /**
- * 右侧竖向墓碑栏（安卓后台任务栏）：
+ * 右侧竖向「最近访问」栏：
  * - 宽度严格与左侧 Dock 一致 (62dp)
- * - 无数量限制，超出屏幕时通过上下流畅滑动查看
- * - 内容 = 系统当前的后台进程，后台有什么就显示什么，只排除涂鸦OS 自己
+ * - 无数量上限，超出屏幕时通过上下流畅滑动查看
+ * - 按最近访问时间倒序实时显示你打开过的应用（排除涂鸦OS自身），支持悬停放大
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -82,7 +82,7 @@ fun RightTombstoneBar(
     val palette = LocalTuyaPalette.current
     val density = LocalDensity.current
 
-    // 与左侧 Dock 相同的悬停放大：光标 X 落在墓碑栏范围内时，用光标 Y 算每个图标的高斯放大
+    // 与左侧 Dock 相同的悬停放大：光标 X 落在最近访问栏范围内时，用光标 Y 算每个图标的高斯放大
     var pointerRootY by remember { mutableFloatStateOf(Float.NaN) }
     var barRootLeft by remember { mutableFloatStateOf(0f) }
     var barRootRight by remember { mutableFloatStateOf(200f) }
@@ -143,10 +143,11 @@ fun RightTombstoneBar(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "墓碑",
+                    text = "最近访问",
                     color = palette.inkSecondary,
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
 
@@ -243,7 +244,7 @@ fun RightTombstoneBar(
                                             onClick = { menuOpen = false; onLaunchApp(entry.packageName) }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("从墓碑栏移除", color = palette.accentCoral, fontSize = 12.sp) },
+                                            text = { Text("从最近访问移除", color = palette.accentCoral, fontSize = 12.sp) },
                                             onClick = { menuOpen = false; onDismissEntry(entry.packageName) }
                                         )
                                         DropdownMenuItem(
@@ -251,7 +252,7 @@ fun RightTombstoneBar(
                                             onClick = { menuOpen = false; onOpenAppInfo(entry.packageName) }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("清空全部墓碑记录", color = palette.inkSecondary, fontSize = 11.sp) },
+                                            text = { Text("清空全部最近访问", color = palette.inkSecondary, fontSize = 11.sp) },
                                             onClick = { menuOpen = false; onClearAll() }
                                         )
                                     }

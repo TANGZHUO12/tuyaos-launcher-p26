@@ -211,20 +211,20 @@ private fun TuyaDesktopRoot(
             }
         }
         desktopRepo.refresh()
-        tombstoneRepo.refresh()
+        tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
     }
 
     LaunchedEffect(resumeTick) {
         permissionSummary = permissionManager.inspect()
         desktopRepo.refresh()
-        tombstoneRepo.refresh()
+        tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
     }
 
-    // 墓碑栏实时刷新：每 2 秒重新核对前后台状态与进程存活，桌面停留时看到的就是真实后台
+    // 右侧最近访问栏实时刷新：每 2 秒同步最新使用记录
     LaunchedEffect(Unit) {
         while (true) {
             delay(2000L)
-            tombstoneRepo.refresh()
+            tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
         }
     }
 
@@ -258,7 +258,9 @@ private fun TuyaDesktopRoot(
     }
 
     fun launchApp(packageName: String) {
-        appRepo.launchApp(packageName)
+        if (appRepo.launchApp(packageName)) {
+            tombstoneRepo.recordLaunch(packageName)
+        }
     }
 
     TuyaTheme(darkTheme = config.darkTheme) {
@@ -295,7 +297,7 @@ private fun TuyaDesktopRoot(
                         scope.launch {
                             appRepo.refresh()
                             desktopRepo.refresh()
-                            tombstoneRepo.refresh()
+                            tombstoneRepo.refresh(appRepo.apps.value.map { it.packageName }.toSet())
                             permissionSummary = permissionManager.inspect()
                         }
                     },
