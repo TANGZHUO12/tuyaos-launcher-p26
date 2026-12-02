@@ -2,7 +2,6 @@ package com.tuyaos.launcher.data
 
 import android.app.Notification
 import android.app.PendingIntent
-import android.graphics.RectF
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,53 +20,28 @@ data class TuyaNotificationItem(
 )
 
 /**
- * macOS 风格右上角通知数据总线与悬停命中区登记表：
- * - 当光标停在某条右上角通知卡片上，用户用黑莓键盘下边缘向右滑动时，
- *   TuyaInputService 直接回调 dismissByCursorSwipe() 屏蔽并清除该通知！
+ * 右上角通知数据总线：NotificationListenerService 收到系统通知后写入这里，
+ * 桌面的通知横幅 / 通知中心订阅显示；向右滑动或点按后从总线移除并调系统接口清除。
  */
 object TuyaNotificationBus {
     private val _notifications = MutableStateFlow<List<TuyaNotificationItem>>(emptyList())
     val notifications: StateFlow<List<TuyaNotificationItem>> = _notifications.asStateFlow()
 
-    // 记录当前屏幕上正在显示的右上角通知卡片边界（像素坐标）
-    private val cardBounds = mutableMapOf<String, RectF>()
-
     @Volatile
     internal var serviceRef: TuyaNotificationService? = null
 
-    fun registerCardBounds(key: String, rect: RectF) {
-        synchronized(cardBounds) { cardBounds[key] = rect }
-    }
-
-    fun unregisterCardBounds(key: String) {
-        synchronized(cardBounds) { cardBounds.remove(key) }
-    }
-
-    /** 检查虚拟光标是否位于某张右上角通知卡片上；若是，返回对应通知 key */
-    fun hitTestBannerAt(x: Float, y: Float): String? {
-        synchronized(cardBounds) {
-            for ((k, r) in cardBounds) {
-                if (r.contains(x, y)) return k
-            }
-        }
-        return null
-    }
-
     fun dismissNotification(key: String) {
-        unregisterCardBounds(key)
         _notifications.value = _notifications.value.filterNot { it.key == key }
         runCatching { serviceRef?.cancelNotification(key) }
     }
 
     fun hideBannerOnly(key: String) {
-        unregisterCardBounds(key)
         _notifications.value = _notifications.value.map {
             if (it.key == key) it.copy(isBannerVisible = false) else it
         }
     }
 
     fun clearAll() {
-        synchronized(cardBounds) { cardBounds.clear() }
         val keys = _notifications.value.map { it.key }
         _notifications.value = emptyList()
         keys.forEach { k -> runCatching { serviceRef?.cancelNotification(k) } }
@@ -79,7 +53,6 @@ object TuyaNotificationBus {
     }
 
     internal fun removeByKey(key: String) {
-        unregisterCardBounds(key)
         _notifications.value = _notifications.value.filterNot { it.key == key }
     }
 

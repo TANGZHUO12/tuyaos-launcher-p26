@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">涂鸦OS</string>
-    <string name="accessibility_service_label">涂鸦OS 触控键盘与快捷引擎</string>
-    <string name="accessibility_service_desc">为 P26 黑莓触控键盘提供桌面级虚拟光标、7种触屏手势映射及全屏应用双击空格返回桌面能力。开启前请先关闭其他旧的触控板辅助服务以避免手势冲突。</string>
 </resources>

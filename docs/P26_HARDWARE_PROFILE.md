@@ -8,7 +8,7 @@
 | 项目 | 实测值 | 适配要点 |
 |---|---|---|
 | 设备 | Zinwa **P26**（系统标识 `Q25`，固件 `P26_09.11.2026`） | 黑莓 Passport 复刻机：原装外壳与键盘 + 自研主板 |
-| Android 版本 | Android 14（API 34） | 支持 API 34 `AccessibilityService.onMotionEvent`、全文件权限等 |
+| Android 版本 | Android 14（API 34） | 支持全文件权限、`PdfRenderer`、`ImageDecoder`（含动图）等 |
 | 架构 | `arm64-v8a` | 编译优先针对 `arm64-v8a` 优化 |
 | SoC | MediaTek MT6789（Helio G99） | 6×Cortex-A55 @ 2.0GHz + 2×Cortex-A76 @ 2.2GHz，中端性能充裕 |
 | GPU | ARM Mali-G57 MC2（OpenGL ES 3.2 / Vulkan） | 60Hz 渲染完全足够，但需控制实时高斯模糊与大阴影重绘开销 |
@@ -37,7 +37,7 @@
 - Android 14 `TouchpadInputMapper`（Chromium gestures library）接管了 `touch_kbd`，对外 `Sources` 为 `KEYBOARD | MOUSE | TOUCHPAD`
 - `/system/usr/idc/touch_kbd.idc` 中已配置 `gestureProp.Point_Y_Out_Scale = 4.0` 以补偿 3.57:1 扁平长宽比
 - 系统设置项存在：`TOUCH_ENABLE=1`、`KEYBOARD_MODE=keyboard`、`pointer_speed=0`
-- 若系统中有其他已启用的无障碍服务（如旧的触控辅助 App），可能与涂鸦OS 冲突；涂鸦OS 的权限中心会自动检测并提示
+- 涂鸦OS 自 v1.5.0 起为纯触屏，不读取 `touch_kbd`、不使用无障碍服务；以上 touch_kbd 信息仅作硬件档案保留
 
 ## 4. 系统状态监控节点（非 Root 普通 App 权限实测）
 

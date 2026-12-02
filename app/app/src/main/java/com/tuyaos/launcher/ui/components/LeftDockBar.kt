@@ -1,18 +1,22 @@
 package com.tuyaos.launcher.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,10 +27,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,29 +37,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.tuyaos.launcher.R
 import com.tuyaos.launcher.data.InstalledApp
-import com.tuyaos.launcher.input.CursorStateBus
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
-import kotlin.math.abs
-import kotlin.math.exp
 
 /**
- * 右侧竖向 macOS 级 Dock 栏：
- * - 固定宽度 62dp（与左侧最近访问栏严格等宽）
- * - 有数量上限：[第1位 应用库] + [第2位 访达] + 最多 N 个常用应用
- * - 苹果级鱼眼抛物线放大：同时响应鼠标悬停、触摸滑过与涂鸦虚拟光标(CursorStateBus)
- * - 位于屏幕右侧，放大时向左平滑推开，零重排、60fps 丝滑低功耗
+ * 右侧竖向 Dock 栏（纯触屏）：
+ * - 固定宽度 62dp（与左侧栏严格等宽）；背板高度严格跟随图标数量，4~7 个都自适应，底部绝不留空
+ * - 极端情况（小屏 + 7 个）一列放不下时栏内可上下滚动，不溢出也不截断
+ * - 第 1 位 应用库、第 2 位 内置访达，其后为常用应用（有数量上限）
+ * - 指按下时轻微回弹，无鼠标悬停放大
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -74,58 +66,15 @@ fun LeftDockBar(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTuyaPalette.current
-    val density = LocalDensity.current
-
-    // 当前指向的 Y 坐标（根窗口像素坐标）；Float.NaN 表示未悬停
-    var pointerRootY by remember { mutableFloatStateOf(Float.NaN) }
-    var dockRootLeft by remember { mutableFloatStateOf(0f) }
-    var dockRootRight by remember { mutableFloatStateOf(200f) }
-    val itemCenterYMap = remember { mutableStateMapOf<String, Float>() }
-
-    // 订阅涂鸦虚拟光标位置，让黑莓触控板移动光标扫过右侧 Dock 时丝滑放大
-    DisposableEffect(Unit) {
-        val listener: (Float, Float, Boolean) -> Unit = { cx, cy, visible ->
-            val hoverBand = dockRootLeft - with(density) { 26.dp.toPx() }
-            pointerRootY = if (visible && cx in hoverBand..dockRootRight) cy else Float.NaN
-        }
-        CursorStateBus.addListener(listener)
-        onDispose { CursorStateBus.removeListener(listener) }
-    }
-
-    val radiusPx = with(density) { 86.dp.toPx() }
 
     Box(
         modifier = modifier
             .fillMaxHeight()
             .width(62.dp)
-            .padding(vertical = 10.dp, horizontal = 4.dp)
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                dockRootLeft = pos.x
-                dockRootRight = pos.x + coords.size.width
-            }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        when (event.type) {
-                            PointerEventType.Enter, PointerEventType.Move -> {
-                                val localY = event.changes.firstOrNull()?.position?.y
-                                if (localY != null) {
-                                    // 把本地 Y 近似映射到根坐标（顶条 36dp + 10dp padding）
-                                    pointerRootY = localY + with(density) { 46.dp.toPx() }
-                                }
-                            }
-                            PointerEventType.Exit, PointerEventType.Release -> {
-                                pointerRootY = Float.NaN
-                            }
-                            else -> Unit
-                        }
-                    }
-                }
-            },
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
+        // 背板不撑满整列：高度 = 内容高度，几个图标就多高，底部不会空出一截
         Surface(
             color = palette.surfaceBar,
             shape = RoundedCornerShape(18.dp),
@@ -133,20 +82,18 @@ fun LeftDockBar(
             shadowElevation = 4.dp
         ) {
             Column(
-                modifier = Modifier.padding(vertical = 8.dp, horizontal = 5.dp),
+                modifier = Modifier
+                    // 极端情况（可用高度不够）时在栏内滚动，而不是溢出或被裁掉
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp, horizontal = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 // 第 1 位固定：应用库
                 DockIconSlot(
-                    slotKey = "fixed_apps",
                     label = "应用",
                     drawableRes = R.drawable.ic_tuya_apps,
                     bitmap = null,
-                    pointerRootY = pointerRootY,
-                    radiusPx = radiusPx,
-                    onCenterMeasured = { itemCenterYMap["fixed_apps"] = it },
-                    centerY = itemCenterYMap["fixed_apps"],
                     accentDot = palette.accentCobalt,
                     onClick = onOpenAppDrawer,
                     onLongClick = onOpenSettings
@@ -154,14 +101,9 @@ fun LeftDockBar(
 
                 // 第 2 位固定：内置访达
                 DockIconSlot(
-                    slotKey = "fixed_finder",
                     label = "访达",
                     drawableRes = R.drawable.ic_tuya_finder,
                     bitmap = null,
-                    pointerRootY = pointerRootY,
-                    radiusPx = radiusPx,
-                    onCenterMeasured = { itemCenterYMap["fixed_finder"] = it },
-                    centerY = itemCenterYMap["fixed_finder"],
                     accentDot = palette.accentMint,
                     onClick = onOpenFinder,
                     onLongClick = onOpenFinder
@@ -177,19 +119,13 @@ fun LeftDockBar(
                 )
 
                 // 第 3..N 位：常用应用（有数量上限）
-                val pinned = dockApps.take(maxUserApps)
-                pinned.forEach { app ->
+                dockApps.take(maxUserApps).forEach { app ->
                     var menuOpen by remember(app.packageName) { mutableStateOf(false) }
                     Box {
                         DockIconSlot(
-                            slotKey = app.packageName,
                             label = app.label,
                             drawableRes = null,
                             bitmap = app.icon,
-                            pointerRootY = pointerRootY,
-                            radiusPx = radiusPx,
-                            onCenterMeasured = { itemCenterYMap[app.packageName] = it },
-                            centerY = itemCenterYMap[app.packageName],
                             accentDot = null,
                             onClick = { onLaunchApp(app.packageName) },
                             onLongClick = { menuOpen = true }
@@ -222,61 +158,33 @@ fun LeftDockBar(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DockIconSlot(
-    slotKey: String,
     label: String,
     drawableRes: Int?,
     bitmap: ImageBitmap?,
-    pointerRootY: Float,
-    radiusPx: Float,
-    onCenterMeasured: (Float) -> Unit,
-    centerY: Float?,
     accentDot: Color?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val palette = LocalTuyaPalette.current
-
-    // 高斯平滑距离倍率计算（无重排，仅 graphicsLayer）
-    val targetScale = remember(pointerRootY, centerY) {
-        if (pointerRootY.isNaN() || centerY == null) {
-            1.0f
-        } else {
-            val d = abs(pointerRootY - centerY)
-            if (d > radiusPx * 1.4f) 1.0f
-            else {
-                val n = d / radiusPx
-                1.0f + 0.36f * exp(-2.2f * n * n)
-            }
-        }
-    }
-
-    val animScale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "dockScale_$slotKey"
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(stiffness = 900f),
+        label = "dockPress_$label"
     )
-
-    // 位于屏幕右侧，放大时向左平滑推开
-    val shiftLeftPx = -(animScale - 1f) * 32f
 
     Box(
         modifier = Modifier
-            .zIndex(if (animScale > 1.05f) animScale else 0f)
             .size(44.dp)
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                onCenterMeasured(pos.y + coords.size.height * 0.5f)
-            }
             .graphicsLayer {
-                scaleX = animScale
-                scaleY = animScale
-                translationX = shiftLeftPx
+                scaleX = scale
+                scaleY = scale
             }
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
@@ -304,7 +212,8 @@ private fun DockIconSlot(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.accentCobalt.copy(alpha = 0.2f)),
+                        .background(palette.accentCobalt.copy(alpha = 0.2f))
+                        .clickable(onClick = onClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -318,6 +227,7 @@ private fun DockIconSlot(
         }
 
         if (accentDot != null) {
+            // 位于屏幕右侧，指示条贴右外缘
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)

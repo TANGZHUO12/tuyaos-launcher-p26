@@ -23,58 +23,37 @@ data class DesktopShortcutRef(
 )
 
 data class TuyaConfig(
-    val pointerSpeed: Float = 2.5f,               // 0.6f .. 6.0f（基准 2.5，P26 真机实测最顺）
-    val verticalGain: Float = 0.7f,               // 0.5f .. 6.0f（基准 0.7，P26 真机实测最顺）
-    val verticalNaturalScroll: Boolean = true,    // true = 自然方向(macOS), false = 传统方向
-    val horizontalNaturalScroll: Boolean = true,
-    val doubleSpaceEnabled: Boolean = true,
-    val doubleSpaceWindowMs: Long = 300L,         // 180..480ms
-    val doubleSpaceIgnoreInTextInput: Boolean = true,
-    val touchpadEngineEnabled: Boolean = true,
-    val showVirtualCursor: Boolean = true,
-    val cursorStyle: String = "graffiti_b",       // "graffiti_a" | "graffiti_b"
     val darkTheme: Boolean = false,
     val activeWallpaperId: String = "builtin_light", // builtin_light / builtin_dark / custom:<path>
     val customWallpapers: List<String> = emptyList(),
-    val dockMaxUserApps: Int = 5,                 // Dock 总数 = 2(应用库+访达) + 5 = 7 个上限
+    val dockMaxUserApps: Int = 5,                 // 常用应用上限，设置里可选 4 / 5 / 6 / 7
     val dockPackages: List<String> = emptyList(),
     val appFolders: List<AppFolder> = emptyList(),
     val desktopShortcuts: List<DesktopShortcutRef> = emptyList(),
-    val desktopOrder: List<String> = emptyList(),
-    val touchpadDebugLog: Boolean = false
+    val desktopOrder: List<String> = emptyList()
 )
 
+/**
+ * 涂鸦OS 设置仓库，同时承担「覆盖更新不丢数据」的迁移职责。
+ *
+ * 更新契约（后续每次发版都要遵守）：
+ * 1. SharedPreferences 文件名 [PREFS_NAME] 永不改名；已有键名不改、不换类型。
+ * 2. 新增配置一律给默认值；删除配置只删代码引用，由对应版本的迁移步骤清理旧键。
+ * 3. 结构一旦调整（删字段 / 改含义）：[CURRENT_SCHEMA_VERSION] +1，并在 [runMigrations] 里补一条转换。
+ * 4. 覆盖安装（同包名同签名）后 [runMigrations] 首次启动自动执行，Dock、分组、壁纸、桌面顺序原样保留。
+ */
 class TuyaSettings(context: Context) {
     private val prefs: SharedPreferences =
-        context.getSharedPreferences("tuyaos_settings_v1", Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _config = MutableStateFlow(load())
-    val config: StateFlow<TuyaConfig> = _config.asStateFlow()
+    private val _config: MutableStateFlow<TuyaConfig>
 
-    private fun load(): TuyaConfig {
-        return TuyaConfig(
-            pointerSpeed = prefs.getFloat(KEY_POINTER_SPEED, 2.5f).coerceIn(0.6f, 6f),
-            verticalGain = prefs.getFloat(KEY_VERTICAL_GAIN, 0.7f).coerceIn(0.5f, 6f),
-            verticalNaturalScroll = prefs.getBoolean(KEY_V_NATURAL, true),
-            horizontalNaturalScroll = prefs.getBoolean(KEY_H_NATURAL, true),
-            doubleSpaceEnabled = prefs.getBoolean(KEY_DOUBLE_SPACE, true),
-            doubleSpaceWindowMs = prefs.getLong(KEY_DOUBLE_SPACE_MS, 300L).coerceIn(180L, 500L),
-            doubleSpaceIgnoreInTextInput = prefs.getBoolean(KEY_DOUBLE_SPACE_TEXT_GUARD, true),
-            touchpadEngineEnabled = prefs.getBoolean(KEY_TOUCHPAD_ENABLED, true),
-            showVirtualCursor = prefs.getBoolean(KEY_SHOW_CURSOR, true),
-            cursorStyle = prefs.getString(KEY_CURSOR_STYLE, "graffiti_b") ?: "graffiti_b",
-            darkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
-            activeWallpaperId = prefs.getString(KEY_ACTIVE_WALLPAPER, null)
-                ?: if (prefs.getBoolean(KEY_DARK_THEME, false)) "builtin_dark" else "builtin_light",
-            customWallpapers = decodeStringList(prefs.getString(KEY_CUSTOM_WALLPAPERS, null)),
-            dockMaxUserApps = prefs.getInt(KEY_DOCK_MAX_USER, 5).coerceIn(3, 6),
-            dockPackages = decodeStringList(prefs.getString(KEY_DOCK_PACKAGES, null)),
-            appFolders = decodeFolders(prefs.getString(KEY_APP_FOLDERS, null)),
-            desktopShortcuts = decodeShortcuts(prefs.getString(KEY_DESKTOP_SHORTCUTS, null)),
-            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null)),
-            touchpadDebugLog = prefs.getBoolean(KEY_TOUCHPAD_DEBUG, false)
-        )
+    init {
+        runMigrations()
+        _config = MutableStateFlow(load())
     }
+
+    val config: StateFlow<TuyaConfig> = _config.asStateFlow()
 
     fun update(transform: (TuyaConfig) -> TuyaConfig) {
         val next = transform(_config.value)
@@ -82,18 +61,75 @@ class TuyaSettings(context: Context) {
         save(next)
     }
 
+    /** 外部（备份导入）直接改写了 SharedPreferences 后调用，重新读取全部配置 */
+    fun reload() {
+        _config.value = load()
+    }
+
+    /** 备份导出用：返回底层全部原始键值 */
+    fun snapshotRaw(): Map<String, Any?> = HashMap(prefs.all)
+
+    /** 备份导入用：按原类型写回原始键值（只接受本仓库认识的键） */
+    fun restoreRaw(raw: Map<String, Any?>) {
+        val editor = prefs.edit()
+        raw.forEach { (key, value) ->
+            if (key !in ALL_KEYS || value == null) return@forEach
+            when (value) {
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is String -> editor.putString(key, value)
+                else -> return@forEach
+            }
+        }
+        editor.putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION).apply()
+        reload()
+    }
+
+    private fun runMigrations() {
+        val from = prefs.getInt(KEY_SCHEMA_VERSION, 1)
+        if (from >= CURRENT_SCHEMA_VERSION) return
+        var v = from
+        while (v < CURRENT_SCHEMA_VERSION) {
+            when (v) {
+                // v1.5.0：改为纯触屏，去掉鼠标模式（触控板 / 光标）与双击空格，清掉相关旧键；
+                // Dock、分组、壁纸、主题、桌面顺序等键原样保留
+                1 -> prefs.edit()
+                    .remove("pointer_speed")
+                    .remove("vertical_gain")
+                    .remove("v_natural_scroll")
+                    .remove("h_natural_scroll")
+                    .remove("touchpad_engine_enabled")
+                    .remove("show_virtual_cursor")
+                    .remove("cursor_style")
+                    .remove("touchpad_debug_log")
+                    .remove("double_space_enabled")
+                    .remove("double_space_ms")
+                    .remove("double_space_text_guard")
+                    .apply()
+            }
+            v++
+        }
+        prefs.edit().putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION).apply()
+    }
+
+    private fun load(): TuyaConfig {
+        return TuyaConfig(
+            darkTheme = prefs.getBoolean(KEY_DARK_THEME, false),
+            activeWallpaperId = prefs.getString(KEY_ACTIVE_WALLPAPER, null)
+                ?: if (prefs.getBoolean(KEY_DARK_THEME, false)) "builtin_dark" else "builtin_light",
+            customWallpapers = decodeStringList(prefs.getString(KEY_CUSTOM_WALLPAPERS, null)),
+            dockMaxUserApps = prefs.getInt(KEY_DOCK_MAX_USER, 5).coerceIn(3, 7),
+            dockPackages = decodeStringList(prefs.getString(KEY_DOCK_PACKAGES, null)),
+            appFolders = decodeFolders(prefs.getString(KEY_APP_FOLDERS, null)),
+            desktopShortcuts = decodeShortcuts(prefs.getString(KEY_DESKTOP_SHORTCUTS, null)),
+            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null))
+        )
+    }
+
     private fun save(c: TuyaConfig) {
         prefs.edit()
-            .putFloat(KEY_POINTER_SPEED, c.pointerSpeed)
-            .putFloat(KEY_VERTICAL_GAIN, c.verticalGain)
-            .putBoolean(KEY_V_NATURAL, c.verticalNaturalScroll)
-            .putBoolean(KEY_H_NATURAL, c.horizontalNaturalScroll)
-            .putBoolean(KEY_DOUBLE_SPACE, c.doubleSpaceEnabled)
-            .putLong(KEY_DOUBLE_SPACE_MS, c.doubleSpaceWindowMs)
-            .putBoolean(KEY_DOUBLE_SPACE_TEXT_GUARD, c.doubleSpaceIgnoreInTextInput)
-            .putBoolean(KEY_TOUCHPAD_ENABLED, c.touchpadEngineEnabled)
-            .putBoolean(KEY_SHOW_CURSOR, c.showVirtualCursor)
-            .putString(KEY_CURSOR_STYLE, c.cursorStyle)
             .putBoolean(KEY_DARK_THEME, c.darkTheme)
             .putString(KEY_ACTIVE_WALLPAPER, c.activeWallpaperId)
             .putString(KEY_CUSTOM_WALLPAPERS, encodeStringList(c.customWallpapers))
@@ -102,7 +138,6 @@ class TuyaSettings(context: Context) {
             .putString(KEY_APP_FOLDERS, encodeFolders(c.appFolders))
             .putString(KEY_DESKTOP_SHORTCUTS, encodeShortcuts(c.desktopShortcuts))
             .putString(KEY_DESKTOP_ORDER, encodeStringList(c.desktopOrder))
-            .putBoolean(KEY_TOUCHPAD_DEBUG, c.touchpadDebugLog)
             .apply()
     }
 
@@ -177,16 +212,12 @@ class TuyaSettings(context: Context) {
     }
 
     companion object {
-        private const val KEY_POINTER_SPEED = "pointer_speed"
-        private const val KEY_VERTICAL_GAIN = "vertical_gain"
-        private const val KEY_V_NATURAL = "v_natural_scroll"
-        private const val KEY_H_NATURAL = "h_natural_scroll"
-        private const val KEY_DOUBLE_SPACE = "double_space_enabled"
-        private const val KEY_DOUBLE_SPACE_MS = "double_space_ms"
-        private const val KEY_DOUBLE_SPACE_TEXT_GUARD = "double_space_text_guard"
-        private const val KEY_TOUCHPAD_ENABLED = "touchpad_engine_enabled"
-        private const val KEY_SHOW_CURSOR = "show_virtual_cursor"
-        private const val KEY_CURSOR_STYLE = "cursor_style"
+        const val PREFS_NAME = "tuyaos_settings_v1"
+
+        /** 当前设置结构版本：每次需要迁移的改动 +1 */
+        const val CURRENT_SCHEMA_VERSION = 2
+
+        private const val KEY_SCHEMA_VERSION = "schema_version"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_ACTIVE_WALLPAPER = "active_wallpaper_id"
         private const val KEY_CUSTOM_WALLPAPERS = "custom_wallpapers"
@@ -195,6 +226,12 @@ class TuyaSettings(context: Context) {
         private const val KEY_APP_FOLDERS = "app_folders"
         private const val KEY_DESKTOP_SHORTCUTS = "desktop_shortcuts"
         private const val KEY_DESKTOP_ORDER = "desktop_order"
-        private const val KEY_TOUCHPAD_DEBUG = "touchpad_debug_log"
+
+        /** 备份导入时允许写回的键（不含 schema_version，它总是写为当前版本） */
+        private val ALL_KEYS = setOf(
+            KEY_DARK_THEME, KEY_ACTIVE_WALLPAPER, KEY_CUSTOM_WALLPAPERS,
+            KEY_DOCK_MAX_USER, KEY_DOCK_PACKAGES, KEY_APP_FOLDERS,
+            KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER
+        )
     }
 }

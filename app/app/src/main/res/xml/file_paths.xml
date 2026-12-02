@@ -3,4 +3,6 @@
     <external-path name="external_files" path="." />
     <files-path name="internal_files" path="." />
     <cache-path name="cache_files" path="." />
+    <!-- U 盘等共享存储卷：/storage/<卷ID>/... -->
+    <root-path name="shared_volumes" path="storage/" />
 </paths>

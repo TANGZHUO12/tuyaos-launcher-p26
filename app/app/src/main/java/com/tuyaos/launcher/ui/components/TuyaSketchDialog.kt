@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -169,6 +174,131 @@ fun TuyaSketchTextField(
             cursorBrush = SolidColor(palette.accentCobalt),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+fun SmallGraffitiChip(
+    text: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Surface(
+        color = palette.surfaceBar,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.2.dp, palette.inkBorder.copy(alpha = 0.65f)),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = text,
+                color = palette.inkPrimary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/** 单行文本输入弹窗（新建文件夹 / 重命名等） */
+@Composable
+fun TextInputDialog(
+    title: String,
+    initial: String,
+    placeholder: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var text by remember(initial) { mutableStateOf(initial) }
+
+    TuyaSketchDialog(
+        title = title,
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(8.dp))
+            TuyaDialogActionButton(
+                text = "确定",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (text.isNotBlank()) onConfirm(text.trim()) }
+            )
+        }
+    ) {
+        TuyaSketchTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = placeholder
+        )
+    }
+}
+
+/** 新建文档弹窗：名称 + Markdown / 纯文本 二选一 */
+@Composable
+fun CreateDocDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, ext: String) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    var name by remember { mutableStateOf("") }
+    var ext by remember { mutableStateOf("md") }
+
+    TuyaSketchDialog(
+        title = "新建文档",
+        onDismiss = onDismiss,
+        actions = {
+            TuyaDialogActionButton("取消", onClick = onDismiss)
+            Spacer(Modifier.width(8.dp))
+            TuyaDialogActionButton(
+                text = "创建并打开",
+                accent = palette.accentCobalt,
+                filled = true,
+                onClick = { if (name.isNotBlank()) onConfirm(name.trim(), ext) }
+            )
+        }
+    ) {
+        TuyaSketchTextField(
+            value = name,
+            onValueChange = { name = it },
+            placeholder = "例如：读书笔记"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("md" to "Markdown (.md)", "txt" to "纯文本 (.txt)").forEach { (value, label) ->
+                val selected = ext == value
+                val accent = if (value == "md") palette.accentCobalt else palette.accentMint
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) accent.copy(alpha = 0.22f) else palette.inkPrimary.copy(alpha = 0.05f))
+                        .border(
+                            width = if (selected) 1.4.dp else 1.dp,
+                            color = if (selected) accent else palette.divider,
+                            shape = RoundedCornerShape(9.dp)
+                        )
+                        .clickable { ext = value }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = palette.inkPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
     }
 }
 

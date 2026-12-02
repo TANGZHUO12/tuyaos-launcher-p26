@@ -1,7 +1,7 @@
 # 涂鸦OS · 项目总览
 
-> 为 **Zinwa P26**（黑莓 Passport 复刻机：1440×1440 正方形屏 + 电容触控实体键盘，Android 14）定制的 macOS 级桌面单 App 启动器。
-> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.4.0-p26`
+> 为 **Zinwa P26**（黑莓 Passport 复刻机：1440×1440 正方形屏 + 实体键盘，Android 14）定制的 macOS 级桌面单 App 启动器。
+> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.5.0-p26`（versionCode 23）
 
 ---
 
@@ -9,85 +9,111 @@
 
 ```
 com.tuyaos.launcher
-├── data/                      数据与系统层
-│   ├── TuyaSettings           配置（灵敏度、壁纸、Dock、分组、桌面快捷方式）
-│   ├── AppRepository          已安装应用、启动
-│   ├── TombstoneRepository    左侧「最近访问」栏（UsageStats + UsageEvents + 启动记录融合，2 秒轮询）
-│   ├── DesktopRepository      真实文件桌面（/storage/emulated/0/TuyaOS/Desktop，支持复制/移动/新建 MD&TXT）
-│   ├── WallpaperRepository    内置 + 自定义壁纸
-│   ├── SystemStatsMonitor     CPU / GPU / RAM / 信号 / 电量
-│   └── TuyaNotificationService 通知监听（右上角横幅）
-├── input/                     触控键盘引擎
-│   ├── TuyaInputService       无障碍服务：双击空格回桌面、事件分发、手势注入
-│   ├── TouchpadGestureEngine  状态机：光标移动、两指滑动、点击/长按/拖动/缩放
-│   ├── OneEuroFilter          1€ 自适应滤波（压抖动、不拖尾）
-│   └── CursorOverlayController 涂鸦光标层 + 点击水波纹
+├── data/                          数据与系统层
+│   ├── TuyaSettings               配置（壁纸、主题、Dock、分组、桌面排序）+ 版本化迁移（更新契约）
+│   ├── SettingsBackup             设置 + 备忘录的备份导出 / 导入
+│   ├── AppRepository              已安装应用、启动
+│   ├── TombstoneRepository        左侧「最近访问」栏（UsageStats + UsageEvents + 启动记录融合，2 秒轮询）
+│   ├── DesktopRepository          真实文件桌面（/TuyaOS/Desktop，U 盘条目，旧目录自动归并）
+│   ├── UsbDriveRepository         U 盘即插即用（StorageManager 卷枚举 + 挂载广播 + 轮询）
+│   ├── FileTypes                  文件类型 → 打开方式分流（文本 / PDF / 图片 / APK）
+│   ├── NotesRepository            内置备忘录（files/Notes/*.txt，原子写）
+│   ├── PdfPageRenderer            只读 PDF 渲染（系统 PdfRenderer，单线程 + LRU 位图缓存）
+│   ├── ImageLoader                图片解码（系统 ImageDecoder，含缩略图缓存）
+│   ├── WallpaperRepository        内置 + 自定义壁纸
+│   ├── SystemStatsMonitor         CPU / GPU / RAM / 信号 / 电量
+│   └── TuyaNotificationService    通知监听（右上角横幅）
 ├── permissions/
-│   └── PermissionManager      6 项权限巡检、冲突服务检测、切回原生桌面
+│   └── PermissionManager          权限巡检、跳转、APK 安装、切回原生桌面
 └── ui/
-    ├── MainActivity           组装、壁纸、浮窗路由（左最近访问 | 中文件桌面 | 右 Dock）
-    └── components/            TopMenuBar · LeftDockBar(右侧Dock) · RightTombstoneBar(左侧最近访问) · DesktopCanvas
-                               AppDrawerOverlay · FinderOverlay · TextPreviewEditorOverlay · TuyaSketchDialog
-                               SettingsOverlay · NotificationOverlay
+    ├── MainActivity               组装、壁纸、U 盘监听、文件分流、浮窗路由
+    └── components/                TopMenuBar · LeftSideColumn(左栏两段) · LeftDockBar(右侧Dock) · DesktopCanvas
+                                   AppDrawerOverlay · FinderOverlay · NotesOverlay · TextPreviewEditorOverlay
+                                   PdfViewerOverlay · ImageViewerOverlay · TuyaFloatingWindow · TuyaSketchDialog
+                                   SettingsOverlay · NotificationOverlay
 ```
 
+**零无障碍、零后台输入服务**：v1.5.0 起桌面为纯触屏操作，`input/` 包（触控板引擎、虚拟光标、双击空格）已整体移除，Manifest 里不再声明任何无障碍服务。
+
 ---
 
-## 触控键盘方案演进
+## 桌面布局
 
-这一块走了几条弯路，记录下来避免重蹈覆辙。
+```
+┌────────────────────────────── 顶条 36dp ──────────────────────────────┐
+│ 工作生活  │                                          │ 应用             │
+│ (1 份高)  │                                          │ 访达             │
+│  备忘录   │            文件桌面（4 列网格）            │ ───             │
+│──────────│   第 1 格：U 盘（插入时才有）                │ 常用应用 ×4~7   │
+│ 最近访问  │   其后：真实文件 / 文件夹，按类型显示图标     │ (背板随数量自适应) │
+│ (4 份高)  │   底部：+ 文件夹 / + 文档 / 从访达添加       │                  │
+└──────────┴──────────────────────────────────────────┴──────────────────┘
+```
 
-### 1. 系统键盘模式是前提
-P26 固件把触控键盘（`touch_kbd`）交给 Android 14 的 `TouchpadInputMapper` 处理，有两种模式：
+- 左栏上:下 ≈ 1:4（`weight(1f)` / `weight(4f)`）。
+- 右侧 Dock 的背板只包住内容：`Surface` 不撑满列高，内容超高时栏内滚动，所以 4 / 5 / 6 / 7 个都不会在底部留空。
+- 桌面排序按条目 id（真实路径）保存；U 盘是动态条目，固定排第一格、不参与排序，插拔不会打乱已有文件。
 
-| 模式 | 行为 |
+---
+
+## 文件点按分流
+
+`FileTypes.kindOf(file)` → `MainActivity.openFile`：
+
+| 类型 | 去向 |
 |---|---|
-| **键盘模式**（默认） | 触控板等同方向键，光标一格一格跳 |
-| **鼠标模式** | 触控板等同鼠标，产生连续相对位移 |
-
-切换入口：**系统设置 → 键盘功能切换 → 键盘模式**。该开关属于固件，应用无法代切（`settings put` 需要 shell 权限），所以只在涂鸦OS 设置里做文字引导。
-
-### 2. 鼠标模式下的数据
-系统以约 110Hz 发出 `ACTION_HOVER_MOVE` 事件，有效载荷是 `AXIS_RELATIVE_X / AXIS_RELATIVE_Y`（每帧相对位移，已经过系统自带的 Chromium 加速曲线）。
-
-**不要用** `event.x / event.y`：那是系统指针的绝对坐标，顶到屏幕边缘后就不再变化，会丢失所有继续滑动的位移。
-
-### 3. 放弃的方案
-- **边缘分区翻页**（左缘 13% 竖滑、下缘 18% 横滑）：需要手指在键盘上的物理坐标。鼠标模式下系统不提供此信息，只有 root 读 `/proc/q20_switch_key_mouse` 才能拿到。改为**两指滑动 = 中央安全区滑动**。
-- **打字防误触窗口**（按键后 260ms 丢弃触控板事件）：P26 的触控板就是键盘本身，滑动时指腹压到键帽会触发，导致大量事件被丢弃。**已删除**。
-- **叠加自定义加速曲线**：系统已经加速过一次，再叠一层会导致匀速滑有快有慢。**已删除**，只乘用户倍率。
-
-### 4. 当前参数（P26 真机实测）
-| 参数 | 值 | 说明 |
-|---|---|---|
-| 箭头移动速度 | **2.5x** | 基准值 |
-| 上下滑动灵敏度 | **0.7x** | 基准值 |
-| 1€ 滤波 X | minCutoff 1.2 / beta 0.9 | |
-| 1€ 滤波 Y | minCutoff 0.8 / beta 0.5 | |
-| 起手补偿 | 1.6x | 补回系统判定"滑动 vs 误触"时吃掉的起手量 |
-
-**使用要点**：在键盘上滑动时要**很轻**。用力压键帽会被系统判定为按键，造成光标不灵敏、卡顿或跑偏。
+| 目录 | 访达 |
+| `txt / md / markdown`（≤ 2MB） | 文本编辑器浮窗；超 2MB 走外部打开 |
+| `pdf` | PDF 浮窗（只读） |
+| `jpg jpeg png gif webp bmp heic heif avif wbmp` | 图片浮窗（只读） |
+| `apk` | 已授权 → 系统安装器；未授权 → 引导弹窗 → 系统页，回来自动继续 |
+| 其它 | 系统「打开方式」（FileProvider content URI） |
 
 ---
 
-## 两指滑动的安全区
+## U 盘即插即用
 
-注入的触屏滑动严格锚定在屏幕中央 `[24%, 76%]`，目的是避开：
-- 顶部下拉通知 / 控制中心
-- 底部上拉多任务 / 导航栏
-- 左右边缘侧滑返回
+- 枚举 `StorageManager.storageVolumes` 中「非主存储 + 已挂载」的卷；取不到目录时用 `getExternalFilesDirs()` 反推挂载点。
+- 桌面可见时每 1.5 秒轮询一次，并监听 `ACTION_MEDIA_MOUNTED / UNMOUNTED / EJECT / REMOVED / BAD_REMOVAL` 广播即时刷新。
+- 读取内容依赖「所有文件访问权限」；未授权时桌面上的 U 盘条目点按会引导去授权。访达里若正在浏览 U 盘时被拔出，会显示「位置读不到」并可返回。
+- FileProvider 额外声明了 `<root-path path="storage/">`，用于把 U 盘上的文件交给外部应用。
 
-光标悬停在右上角通知卡片上时，两指右滑改为直接消除该通知。
+---
+
+## 更新契约（覆盖安装不丢数据）
+
+后续每次发版都要遵守，写在代码注释里的同一份约定见 `TuyaSettings` 与 `DesktopRepository` 的类注释：
+
+1. **设置**：SharedPreferences 文件名 `tuyaos_settings_v1` 永不改名；已有键名不改、不换类型；新增配置一律给默认值；删除配置由对应版本的迁移步骤清理旧键。结构一旦调整，`CURRENT_SCHEMA_VERSION` +1，并在 `runMigrations()` 里补一条转换。
+2. **桌面文件**：规范桌面目录固定为 `/storage/emulated/0/TuyaOS/Desktop`，永不改路径；未授权时回退应用私有目录，一旦拿到权限就把私有目录里的文件无损并入规范目录（同卷优先原子 `renameTo`，否则复制 → 按文件数与字节数校验 → 删除源），桌面排序与旧快捷方式里的路径一并改写。
+3. **备忘录**：`files/Notes/*.txt`，每条一个文件，写入先落临时文件再原子替换。
+4. **权限**：系统按包名记录，覆盖安装（同包名同签名）后自动保留；不要改包名，不要改 `applicationId`。
+5. **版本号**：`versionCode` 单调递增；版本号显示在 设置 → 权限与系统 的最末尾。
+6. **备份**：设置 → 更新与数据 → 导出备份，生成 `TuyaOS/Backup/tuyaos_backup_<时间>.json`（设置 + 备忘录），导入时只写回已知的键、已有的备忘录不覆盖。
+
+实测记录：v1.4.0 → v1.5.0 覆盖安装后，桌面文件逐个 MD5 一致，全盘访问 / 使用情况统计 / 通知使用权 / 默认主屏幕 / 电池白名单均在，Dock 与壁纸设置原样保留。
 
 ---
 
 ## 已知限制
 
-- 拿不到手指在键盘上的物理位置，所以没有"边缘"概念
-- 点击 / 长按 / 缩放依赖固件把双指动作转换为 `BUTTON_SECONDARY` / `CLASSIFICATION_PINCH` 等鼠标事件
-- GPU 占用为估算值（MTK 的 `/sys/kernel/ged/` 对普通应用不可读）
-- 无障碍通道的 `FLAG_SEND_MOTION_EVENTS` 在此 ROM 上需同时声明触摸探索才会被系统启用；实际走的是 `motionEventSources` 这条路
-- 输入法弹出时启动器自身会避让，但无法约束第三方输入法窗口位置
+- 「最近访问」是使用记录而非进程级后台：Android 14 无 Root 时 `getRunningAppProcesses()` 与默认桌面的 `getRecentTasks()` 都只返回应用自身（v1.3.x 实测）。
+- U 盘热插拔无法用调试接口模拟，需要在真机上实际插拔验证。
+- GPU 占用为估算值（MTK 的 `/sys/kernel/ged/` 对普通应用不可读）。
+- 输入法弹出时启动器自身会避让，但无法约束第三方输入法窗口位置。
+- 覆盖安装后，系统「已启用的无障碍服务」列表里可能残留 v1.4 及更早版本的无障碍组件名；对应服务已不存在，不会被绑定，重启后系统自动清理。
+
+---
+
+## 触控键盘方案的历史（v1.0 ~ v1.4，已移除）
+
+这一块走了很多弯路，结论留在这里避免重蹈覆辙：
+
+- P26 固件的触控键盘（`touch_kbd`）由 Android 14 `TouchpadInputMapper` 接管，分「键盘模式」（方向键步进）和「鼠标模式」（连续相对位移，约 110Hz 的 `AXIS_RELATIVE_X/Y`）。切换入口在 **系统设置 → 键盘功能切换 → 键盘模式**，应用无法代切。
+- 鼠标模式下系统只给相对位移，拿不到手指在键盘上的物理位置，所以「边缘滑动翻页」不可行（需要 root 读 `/proc/q20_switch_key_mouse`）。
+- 无障碍通道的 `FLAG_SEND_MOTION_EVENTS` 在此 ROM 上要同时声明触摸探索才会被系统启用，而触摸探索会改变主屏触摸行为，与「不影响触屏」冲突。
+- 触控板与键盘是同一块物理面，滑动时指腹压键帽会被判定为按键，任何「打字防误触」窗口都会吞掉大量事件。
+- v1.5.0 按 PM 决定整体移除鼠标模式与双击空格，改为纯触屏。
 
 ---
 
@@ -96,9 +122,9 @@ P26 固件把触控键盘（`touch_kbd`）交给 Android 14 的 `TouchpadInputMa
 ```
 .
 ├── app/                  Android 工程（Gradle 9.8.2 · AGP 9.4.1 · Kotlin 2.4.21 · Compose BOM 2024.12.01）
-├── assets/processed/     编译用贴图（壁纸、图标、光标）
+├── assets/processed/     编译用贴图（壁纸、图标）
 ├── docs/                 本文档 · P26 硬件档案 · 开发日志
-└── scripts/              贴图处理脚本（LibTV 原图 → 裁剪 / 缩放 / 热点校准）
+└── scripts/              贴图处理脚本（LibTV 原图 → 裁剪 / 缩放）
 ```
 
 ## 相关文档

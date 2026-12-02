@@ -11,7 +11,8 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
-import com.tuyaos.launcher.input.TuyaInputService
+import androidx.core.content.FileProvider
+import java.io.File
 
 data class PermissionItemStatus(
     val id: String,
@@ -19,13 +20,12 @@ data class PermissionItemStatus(
     val subtitle: String,
     val granted: Boolean,
     val required: Boolean,
-    val actionLabel: String
+    val actionLabel: String,
+    /** true = 行尾渲染成开关样式（开关状态就是系统权限状态，点按跳到系统页切换） */
+    val showAsSwitch: Boolean = false
 )
 
-data class PermissionSummary(
-    val items: List<PermissionItemStatus>,
-    val conflictingAccessibilityServices: List<String>
-) {
+data class PermissionSummary(val items: List<PermissionItemStatus>) {
     val missingRequiredCount: Int get() = items.count { it.required && !it.granted }
     val allGranted: Boolean get() = items.all { it.granted }
 }
@@ -33,35 +33,35 @@ data class PermissionSummary(
 class PermissionManager(private val context: Context) {
 
     fun inspect(): PermissionSummary {
-        val accessibility = isAccessibilityEnabled()
         val allFiles = isAllFilesAccessGranted()
+        val installApk = canRequestPackageInstalls()
         val notificationAccess = isNotificationListenerEnabled()
         val usageStats = isUsageStatsGranted()
         val defaultHome = isDefaultLauncher()
-        val overlay = Settings.canDrawOverlays(context)
         val battery = isIgnoringBatteryOptimizations()
 
         val items = listOf(
             PermissionItemStatus(
-                id = ID_ACCESSIBILITY,
-                title = "涂鸦OS 触控键盘与双击空格引擎",
-                subtitle = "开启无障碍服务以接管黑莓触控板7大手势及全屏双击空格返回桌面",
-                granted = accessibility,
-                required = true,
-                actionLabel = if (accessibility) "已开启" else "去开启"
-            ),
-            PermissionItemStatus(
                 id = ID_ALL_FILES,
                 title = "所有文件访问权限",
-                subtitle = "用于 /TuyaOS/Desktop 桌面文件、外部快捷方式及内置访达全盘浏览",
+                subtitle = "用于 /TuyaOS/Desktop 桌面文件、内置访达全盘浏览与 U 盘读取",
                 granted = allFiles,
                 required = true,
                 actionLabel = if (allFiles) "已授权" else "去授权"
             ),
             PermissionItemStatus(
+                id = ID_INSTALL_APK,
+                title = "允许访达直接安装 APK",
+                subtitle = "开启后，在访达或桌面点按 APK 文件即可调起系统安装器（安装前系统仍会向你确认）",
+                granted = installApk,
+                required = false,
+                actionLabel = if (installApk) "已允许" else "未开启",
+                showAsSwitch = true
+            ),
+            PermissionItemStatus(
                 id = ID_NOTIFICATION_LISTENER,
-                title = "通知使用权（macOS 右上角通知）",
-                subtitle = "在桌面右上角弹出系统通知，并支持光标悬停 + 下缘右滑直接屏蔽",
+                title = "通知使用权（右上角通知）",
+                subtitle = "在桌面右上角弹出系统通知，向右滑动即可消除",
                 granted = notificationAccess,
                 required = false,
                 actionLabel = if (notificationAccess) "已授权" else "去授权"
@@ -77,38 +77,26 @@ class PermissionManager(private val context: Context) {
             PermissionItemStatus(
                 id = ID_DEFAULT_HOME,
                 title = "设为默认主屏幕",
-                subtitle = "按 Home 或双击空格时始终返回涂鸦OS桌面（随时可切回原生桌面）",
+                subtitle = "按 Home 时始终返回涂鸦OS桌面（随时可切回原生桌面）",
                 granted = defaultHome,
                 required = false,
                 actionLabel = if (defaultHome) "当前默认" else "去设置"
             ),
             PermissionItemStatus(
-                id = ID_OVERLAY,
-                title = "悬浮窗显示权限",
-                subtitle = "作为虚拟涂鸦光标与快捷提示的辅助显示保障",
-                granted = overlay,
-                required = false,
-                actionLabel = if (overlay) "已授权" else "去授权"
-            ),
-            PermissionItemStatus(
                 id = ID_BATTERY,
                 title = "忽略电池优化",
-                subtitle = "保持触控键盘与双击空格退回服务在后台长期稳定不掉线",
+                subtitle = "让涂鸦OS 作为桌面在后台长期稳定运行，右上角通知服务不掉线",
                 granted = battery,
                 required = false,
                 actionLabel = if (battery) "已豁免" else "去设置"
             )
         )
 
-        return PermissionSummary(
-            items = items,
-            conflictingAccessibilityServices = findOtherEnabledAccessibilityServices()
-        )
+        return PermissionSummary(items = items)
     }
 
     fun openSettingFor(id: String) {
         val intent = when (id) {
-            ID_ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             ID_ALL_FILES -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
@@ -120,13 +108,13 @@ class PermissionManager(private val context: Context) {
                     }
                 }
             }
+            ID_INSTALL_APK -> Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            )
             ID_NOTIFICATION_LISTENER -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             ID_USAGE_STATS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             ID_DEFAULT_HOME -> Intent(Settings.ACTION_HOME_SETTINGS)
-            ID_OVERLAY -> Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            )
             ID_BATTERY -> Intent(
                 Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:${context.packageName}")
@@ -173,32 +161,35 @@ class PermissionManager(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
-    fun isAccessibilityEnabled(): Boolean {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val expectedFull = "${context.packageName}/${TuyaInputService::class.java.name}"
-        val expectedShort = "${context.packageName}/.input.TuyaInputService"
-        return enabled.split(':').any {
-            it.equals(expectedFull, ignoreCase = true) || it.equals(expectedShort, ignoreCase = true)
-        }
-    }
-
-    fun findOtherEnabledAccessibilityServices(): List<String> {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return emptyList()
-        return enabled.split(':')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("${context.packageName}/") }
-    }
-
     fun isAllFilesAccessGranted(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else true
+
+    fun canRequestPackageInstalls(): Boolean = runCatching {
+        context.packageManager.canRequestPackageInstalls()
+    }.getOrDefault(false)
+
+    /** 调起系统安装器安装这个 APK（需先在设置里打开「允许访达直接安装 APK」） */
+    fun installApk(file: File): Boolean {
+        if (!file.exists() || !canRequestPackageInstalls()) return false
+        return runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.recoverCatching {
+            val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.isSuccess
+    }
 
     fun isNotificationListenerEnabled(): Boolean {
         val enabled = Settings.Secure.getString(
@@ -230,12 +221,11 @@ class PermissionManager(private val context: Context) {
     }
 
     companion object {
-        const val ID_ACCESSIBILITY = "accessibility"
         const val ID_ALL_FILES = "all_files"
+        const val ID_INSTALL_APK = "install_apk"
         const val ID_NOTIFICATION_LISTENER = "notification_listener"
         const val ID_USAGE_STATS = "usage_stats"
         const val ID_DEFAULT_HOME = "default_home"
-        const val ID_OVERLAY = "overlay"
         const val ID_BATTERY = "battery"
     }
 }

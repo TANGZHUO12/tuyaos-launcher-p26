@@ -24,51 +24,81 @@ data class DesktopItem(
     val sizeBytes: Long,
     val lastModified: Long,
     val extension: String,
-    val exists: Boolean = true
-)
+    val exists: Boolean = true,
+    /** 插入的 U 盘：不是桌面目录里的真实条目，而是挂载卷的入口 */
+    val isDrive: Boolean = false,
+    val driveReadable: Boolean = true,
+    val driveDescription: String = ""
+) {
+    val kind: FileKind
+        get() = if (isDrive || isDirectory) FileKind.FOLDER else FileTypes.kindOfExtension(extension)
+}
 
+/**
+ * 真实文件桌面仓库。
+ *
+ * 更新契约（桌面文件绝对不能丢）：
+ * 1. 规范桌面目录固定为 /storage/emulated/0/TuyaOS/Desktop（共享存储，卸载应用也不会删），永不改路径。
+ * 2. 未授权时回退到应用私有目录；一旦拿到「所有文件访问权限」，[refresh] 会把私有目录里的文件
+ *    无损并入规范目录（同一存储卷优先原子 rename，否则 复制 → 校验 → 删除源），并把桌面排序记录一并改过去。
+ * 3. 排序记录按条目 id（真实路径）保存，U 盘等动态条目不参与排序，插拔不会打乱已有文件位置。
+ */
 class DesktopRepository(
     private val context: Context,
-    private val settings: TuyaSettings
+    private val settings: TuyaSettings,
+    private val usbDrives: UsbDriveRepository
 ) {
     private val _items = MutableStateFlow<List<DesktopItem>>(emptyList())
     val items: StateFlow<List<DesktopItem>> = _items.asStateFlow()
+
+    /** 当前是否有全盘访问权限（false 时规范桌面目录读不到，UI 提示去授权） */
+    private val _hasAllFilesAccess = MutableStateFlow(false)
+    val hasAllFilesAccessFlow: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
+
+    /** 本次因拿到权限而从私有目录并入规范目录的文件数，UI 消费后归零 */
+    val mergedLegacyCount = MutableStateFlow(0)
+
+    private val canonicalRoot: File = File(Environment.getExternalStorageDirectory(), "TuyaOS/Desktop")
+
+    private val fallbackRoot: File by lazy {
+        File(context.getExternalFilesDir(null) ?: context.filesDir, "TuyaOS/Desktop")
+    }
 
     fun hasAllFilesAccess(): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else true
 
-    fun getDesktopRootDir(): File {
-        val dir = if (hasAllFilesAccess()) {
-            // 规范独立路径：/storage/emulated/0/TuyaOS/Desktop，真实文件与文件夹直接存放在这里
-            File(Environment.getExternalStorageDirectory(), "TuyaOS/Desktop")
-        } else {
-            File(context.getExternalFilesDir(null) ?: context.filesDir, "TuyaOS/Desktop")
-        }
-        if (!dir.exists()) {
-            runCatching { dir.mkdirs() }
-        }
-        return dir
-    }
+    /** 桌面目录：有全盘权限 → 规范目录；否则回退应用私有目录 */
+    fun getDesktopRootDir(): File = if (hasAllFilesAccess()) canonicalRoot else fallbackRoot
+
+    /** 桌面目录的规范路径（无论是否已授权），给设置页展示 */
+    fun getCanonicalRootDir(): File = canonicalRoot
 
     suspend fun refresh() = withContext(Dispatchers.IO) {
-        val root = getDesktopRootDir()
-        val realFiles = root.listFiles()?.toList().orEmpty()
-            .filter { !it.name.startsWith(".") }
-            .map { file ->
-                DesktopItem(
-                    id = "real:${file.absolutePath}",
-                    name = file.name,
-                    path = file.absolutePath,
-                    isDirectory = file.isDirectory,
-                    isShortcut = false,
-                    sizeBytes = if (file.isDirectory) (file.listFiles()?.size?.toLong() ?: 0L) else file.length(),
-                    lastModified = file.lastModified(),
-                    extension = if (file.isDirectory) "" else file.extension.lowercase(),
-                    exists = file.exists()
-                )
-            }
+        val hasAccess = hasAllFilesAccess()
+        _hasAllFilesAccess.value = hasAccess
+        val root = if (hasAccess) canonicalRoot else fallbackRoot
+        if (!root.exists()) runCatching { root.mkdirs() }
+
+        if (hasAccess && fallbackRoot.absolutePath != root.absolutePath) {
+            val merged = mergeLegacyDesktop(root)
+            if (merged > 0) mergedLegacyCount.value = mergedLegacyCount.value + merged
+        }
+
+        val realFiles = listVisible(root).map { file ->
+            DesktopItem(
+                id = "real:${file.absolutePath}",
+                name = file.name,
+                path = file.absolutePath,
+                isDirectory = file.isDirectory,
+                isShortcut = false,
+                sizeBytes = if (file.isDirectory) (file.listFiles()?.size?.toLong() ?: 0L) else file.length(),
+                lastModified = file.lastModified(),
+                extension = if (file.isDirectory) "" else file.extension.lowercase(),
+                exists = file.exists()
+            )
+        }
 
         val shortcuts = settings.config.value.desktopShortcuts.map { ref ->
             val target = File(ref.targetPath)
@@ -88,17 +118,33 @@ class DesktopRepository(
             )
         }
 
+        val drives = usbDrives.drives.value.map { d ->
+            DesktopItem(
+                id = "drive:${d.id}",
+                name = d.label,
+                path = d.path,
+                isDirectory = true,
+                isShortcut = false,
+                sizeBytes = 0L,
+                lastModified = 0L,
+                extension = "",
+                isDrive = true,
+                driveReadable = d.readable,
+                driveDescription = d.description
+            )
+        }
+
         val orderMap = settings.config.value.desktopOrder
             .withIndex()
             .associate { (idx, id) -> id to idx }
 
-        val combined = (realFiles + shortcuts).sortedWith(
+        val files = (realFiles + shortcuts).sortedWith(
             compareBy<DesktopItem> { orderMap[it.id] ?: Int.MAX_VALUE }
                 .thenByDescending { it.isDirectory }
                 .thenBy { it.name.lowercase() }
         )
 
-        _items.value = combined
+        _items.value = drives + files
     }
 
     suspend fun createDesktopFolder(name: String): Boolean = withContext(Dispatchers.IO) {
@@ -220,12 +266,16 @@ class DesktopRepository(
             val src = File(item.path)
             val dst = File(src.parentFile ?: getDesktopRootDir(), clean)
             val ok = !dst.exists() && runCatching { src.renameTo(dst) }.getOrDefault(false)
-            if (ok) refresh()
+            if (ok) {
+                remapOrderId("real:${src.absolutePath}", "real:${dst.absolutePath}", src.absolutePath, dst.absolutePath)
+                refresh()
+            }
             ok
         }
     }
 
     suspend fun removeItem(item: DesktopItem, deleteRealFile: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (item.isDrive) return@withContext false
         if (item.isShortcut) {
             val sid = item.id.removePrefix("shortcut:")
             settings.update { cfg ->
@@ -235,17 +285,21 @@ class DesktopRepository(
             true
         } else if (deleteRealFile) {
             val ok = runCatching { File(item.path).deleteRecursively() }.getOrDefault(false)
-            if (ok) refresh()
+            if (ok) {
+                settings.update { cfg -> cfg.copy(desktopOrder = cfg.desktopOrder.filterNot { it == item.id }) }
+                refresh()
+            }
             ok
         } else false
     }
 
+    /** 调整桌面文件顺序（from / to 均为「不含 U 盘」的文件序号） */
     fun moveItemOrder(fromIndex: Int, toIndex: Int) {
-        val current = _items.value.toMutableList()
+        val current = _items.value.filterNot { it.isDrive }.toMutableList()
         if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
         val moved = current.removeAt(fromIndex)
         current.add(toIndex, moved)
-        _items.value = current
+        _items.value = _items.value.filter { it.isDrive } + current
         settings.update { it.copy(desktopOrder = current.map { item -> item.id }) }
     }
 
@@ -268,6 +322,70 @@ class DesktopRepository(
         }.getOrDefault(false)
     }
 
+    // =========================================================================
+    // 更新迁移：把旧版本落在应用私有目录的桌面文件无损并入规范桌面目录
+    // =========================================================================
+    private fun mergeLegacyDesktop(target: File): Int {
+        val legacy = fallbackRoot
+        if (legacy.absolutePath == target.absolutePath) return 0
+        val leftovers = runCatching { legacy.listFiles() }
+            .getOrNull()
+            ?.filter { !it.name.startsWith(".") }
+            ?: return 0
+        if (leftovers.isEmpty()) return 0
+
+        var merged = 0
+        for (src in leftovers) {
+            if (!src.exists()) continue
+            val dst = resolveUniqueTarget(target, src.name)
+            // 同一存储卷上 rename 是原子的；跨卷或不允许 rename 时再走 复制 → 校验 → 删除源
+            val ok = runCatching { src.renameTo(dst) }.getOrDefault(false) ||
+                (copyVerified(src, dst) && runCatching { src.deleteRecursively() }.getOrDefault(false))
+            if (ok) {
+                merged++
+                remapOrderId("real:${src.absolutePath}", "real:${dst.absolutePath}", src.absolutePath, dst.absolutePath)
+            }
+        }
+        return merged
+    }
+
+    private fun copyVerified(src: File, dst: File): Boolean = runCatching {
+        if (src.isDirectory) src.copyRecursively(dst, overwrite = false) else src.copyTo(dst, overwrite = false)
+        treeFingerprint(src) == treeFingerprint(dst)
+    }.getOrDefault(false)
+
+    /** (文件数, 总字节数)，用于校验复制是否完整 */
+    private fun treeFingerprint(root: File): Pair<Int, Long> {
+        var count = 0
+        var bytes = 0L
+        root.walkTopDown().forEach { f ->
+            if (f.isFile) {
+                count++
+                bytes += f.length()
+            }
+        }
+        return count to bytes
+    }
+
+    /** 文件搬家后，把桌面排序与旧快捷方式里的旧路径一并改成新路径 */
+    private fun remapOrderId(oldId: String, newId: String, oldPath: String, newPath: String) {
+        settings.update { cfg ->
+            val orderHasOld = oldId in cfg.desktopOrder
+            val shortcutHasOld = cfg.desktopShortcuts.any { it.targetPath == oldPath }
+            if (!orderHasOld && !shortcutHasOld) return@update cfg
+            cfg.copy(
+                desktopOrder = if (orderHasOld) cfg.desktopOrder.map { if (it == oldId) newId else it } else cfg.desktopOrder,
+                desktopShortcuts = cfg.desktopShortcuts.map {
+                    if (it.targetPath == oldPath) it.copy(targetPath = newPath) else it
+                }
+            )
+        }
+    }
+
+    private fun listVisible(dir: File): List<File> =
+        runCatching { dir.listFiles()?.toList().orEmpty() }.getOrDefault(emptyList())
+            .filter { !it.name.startsWith(".") }
+
     private fun resolveUniqueTarget(dir: File, fileName: String): File {
         var candidate = File(dir, fileName)
         if (!candidate.exists()) return candidate
@@ -283,12 +401,6 @@ class DesktopRepository(
     }
 
     companion object {
-        fun isEditableTextFile(file: File): Boolean {
-            if (file.isDirectory) return false
-            val ext = file.extension.lowercase()
-            return ext in setOf("txt", "md", "markdown") && file.length() <= 2_000_000L
-        }
-
         fun formatFileSize(bytes: Long): String {
             if (bytes < 1024L) return "${bytes}B"
             val kb = bytes / 1024.0

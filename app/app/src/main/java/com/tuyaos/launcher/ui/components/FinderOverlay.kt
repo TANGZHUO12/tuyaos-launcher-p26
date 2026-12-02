@@ -1,6 +1,5 @@
 package com.tuyaos.launcher.ui.components
 
-import android.graphics.BitmapFactory
 import android.os.Environment
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,12 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,8 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,8 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuyaos.launcher.R
 import com.tuyaos.launcher.data.DesktopRepository
+import com.tuyaos.launcher.data.FileKind
+import com.tuyaos.launcher.data.FileTypes
+import com.tuyaos.launcher.data.UsbDriveInfo
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -69,9 +68,9 @@ private data class ClipboardFile(
 )
 
 /**
- * 涂鸦OS 内置「访达」文件管理器（右侧 Dock 第 2 位）：
- * - 完整 前进 / 后退 / 上级 历史导航栈 + 左侧快捷书签
- * - 点击 .md / .txt 文件直接弹出内置非全屏预览批注编辑器
+ * 涂鸦OS 内置「访达」文件管理器（右侧 Dock 第 2 位，纯触屏）：
+ * - 完整 前进 / 后退 / 上级 历史导航栈 + 左侧快捷书签（含已插入的 U 盘）
+ * - 点按按类型分流：MD/TXT → 浮窗编辑器；PDF / 图片 → 浮窗浏览；APK → 系统安装器；其它 → 外部打开
  * - 长按菜单支持直接「放到桌面（复制）」「移动到桌面」把真实文件/文件夹放进 /TuyaOS/Desktop
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -80,9 +79,13 @@ fun FinderOverlay(
     initialPath: String,
     desktopRootDir: File,
     hasAllFilesAccess: Boolean,
+    drives: List<UsbDriveInfo>,
     addToDesktopMode: Boolean = false,
     onRequestFilePermission: () -> Unit,
     onOpenTextPreview: (File) -> Unit,
+    onOpenPdf: (File) -> Unit,
+    onOpenImage: (File) -> Unit,
+    onInstallApk: (File) -> Unit,
     onOpenWithSystem: (File) -> Unit,
     onCopyToDesktop: suspend (File) -> Boolean,
     onMoveToDesktop: suspend (File) -> Boolean,
@@ -97,13 +100,13 @@ fun FinderOverlay(
     var historyIndex by remember { mutableIntStateOf(0) }
     var reloadTick by remember { mutableIntStateOf(0) }
     var files by remember { mutableStateOf<List<File>>(emptyList()) }
+    var unreadable by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf<ClipboardFile?>(null) }
     var statusToast by remember { mutableStateOf<String?>(null) }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewDocDialog by remember { mutableStateOf(false) }
     var renamingFile by remember { mutableStateOf<File?>(null) }
-    var previewImageFile by remember { mutableStateOf<File?>(null) }
 
     val currentPath = history.getOrElse(historyIndex) { desktopRootDir.absolutePath }
     val currentDir = remember(currentPath) { File(currentPath) }
@@ -130,33 +133,57 @@ fun FinderOverlay(
 
     fun goUp() {
         val parent = currentDir.parentFile ?: return
-        if (parent.canRead()) navigateTo(parent.absolutePath)
+        navigateTo(parent.absolutePath)
     }
 
-    LaunchedEffect(currentPath, reloadTick) {
-        files = withContext(Dispatchers.IO) {
-            val list = currentDir.listFiles()?.toList().orEmpty()
-            list.filter { !it.name.startsWith(".") }
-                .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
+    // 读取当前目录；U 盘被拔出时目录会消失，给出明确提示而不是显示「空文件夹」
+    LaunchedEffect(currentPath, reloadTick, drives) {
+        val result = withContext(Dispatchers.IO) {
+            if (!currentDir.exists()) return@withContext null
+            currentDir.listFiles()?.toList()
+                ?.filter { !it.name.startsWith(".") }
+                ?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
         }
+        unreadable = result == null
+        files = result.orEmpty()
     }
 
     LaunchedEffect(statusToast) {
         if (statusToast != null) {
-            kotlinx.coroutines.delay(2200L)
+            delay(2200L)
             statusToast = null
         }
     }
 
-    val bookmarks = remember(desktopRootDir, extRoot) {
-        listOf(
-            "涂鸦桌面" to desktopRootDir.absolutePath,
-            "内部存储" to extRoot.absolutePath,
-            "下载" to File(extRoot, "Download").absolutePath,
-            "文档" to File(extRoot, "Documents").absolutePath,
-            "图片" to File(extRoot, "Pictures").absolutePath,
-            "相机" to File(extRoot, "DCIM").absolutePath
-        )
+    val bookmarks = remember(desktopRootDir, extRoot, drives) {
+        buildList {
+            add("涂鸦桌面" to desktopRootDir.absolutePath)
+            add("内部存储" to extRoot.absolutePath)
+            drives.forEach { d -> add(d.label to d.path) }
+            add("下载" to File(extRoot, "Download").absolutePath)
+            add("文档" to File(extRoot, "Documents").absolutePath)
+            add("图片" to File(extRoot, "Pictures").absolutePath)
+            add("相机" to File(extRoot, "DCIM").absolutePath)
+        }
+    }
+
+    val displayPath = remember(currentPath, drives) {
+        var p = currentPath
+        drives.sortedByDescending { it.path.length }.forEach { d ->
+            if (p == d.path || p.startsWith(d.path + "/")) p = p.replace(d.path, d.label)
+        }
+        p.replace(extRoot.absolutePath, "内部存储")
+    }
+
+    fun openEntry(file: File) {
+        when (FileTypes.kindOf(file)) {
+            FileKind.FOLDER -> navigateTo(file.absolutePath)
+            FileKind.TEXT -> if (FileTypes.isEditableTextFile(file)) onOpenTextPreview(file) else onOpenWithSystem(file)
+            FileKind.PDF -> onOpenPdf(file)
+            FileKind.IMAGE -> onOpenImage(file)
+            FileKind.APK -> onInstallApk(file)
+            FileKind.OTHER -> onOpenWithSystem(file)
+        }
     }
 
     Box(
@@ -206,7 +233,7 @@ fun FinderOverlay(
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = currentPath.replace(extRoot.absolutePath, "内部存储"),
+                            text = displayPath,
                             color = palette.inkSecondary,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
@@ -257,7 +284,7 @@ fun FinderOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "需授予「所有文件访问权限」才能完整浏览下载、文档与内部存储",
+                            text = "需授予「所有文件访问权限」才能完整浏览下载、文档、内部存储与 U 盘",
                             color = palette.inkPrimary,
                             fontSize = 10.sp,
                             modifier = Modifier.weight(1f)
@@ -301,7 +328,28 @@ fun FinderOverlay(
                     Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
 
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        if (files.isEmpty()) {
+                        if (unreadable) {
+                            Column(
+                                modifier = Modifier.align(Alignment.Center).padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "这个位置读不到（U 盘可能已拔出，或没有访问权限）",
+                                    color = palette.accentCoral,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (historyIndex > 0) {
+                                        SmallGraffitiChip("返回上一级", palette.accentCobalt) { goBack() }
+                                    }
+                                    if (!hasAllFilesAccess) {
+                                        SmallGraffitiChip("去授权", palette.accentCoral, onRequestFilePermission)
+                                    }
+                                }
+                            }
+                        } else if (files.isEmpty()) {
                             Box(modifier = Modifier.align(Alignment.Center)) {
                                 Text("空文件夹", color = palette.inkSecondary, fontSize = 12.sp)
                             }
@@ -312,9 +360,8 @@ fun FinderOverlay(
                             ) {
                                 items(files, key = { it.absolutePath }) { file ->
                                     var menuOpen by remember(file.absolutePath) { mutableStateOf(false) }
-                                    val isEditableDoc = remember(file.absolutePath) {
-                                        DesktopRepository.isEditableTextFile(file)
-                                    }
+                                    val kind = remember(file.absolutePath) { FileTypes.kindOf(file) }
+                                    val isEditableDoc = kind == FileKind.TEXT && FileTypes.isEditableTextFile(file)
                                     Box {
                                         Row(
                                             modifier = Modifier
@@ -323,29 +370,14 @@ fun FinderOverlay(
                                                 .background(palette.surfaceElevated.copy(alpha = 0.65f))
                                                 .border(1.dp, palette.divider, RoundedCornerShape(10.dp))
                                                 .combinedClickable(
-                                                    onClick = {
-                                                        if (file.isDirectory) {
-                                                            navigateTo(file.absolutePath)
-                                                        } else if (isEditableDoc) {
-                                                            onOpenTextPreview(file)
-                                                        } else {
-                                                            val ext = file.extension.lowercase()
-                                                            if (ext in setOf("png", "jpg", "jpeg", "webp")) {
-                                                                previewImageFile = file
-                                                            } else {
-                                                                onOpenWithSystem(file)
-                                                            }
-                                                        }
-                                                    },
+                                                    onClick = { openEntry(file) },
                                                     onLongClick = { menuOpen = true }
                                                 )
                                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Image(
-                                                painter = painterResource(
-                                                    if (file.isDirectory) R.drawable.ic_tuya_folder else R.drawable.ic_tuya_file
-                                                ),
+                                                painter = painterResource(tuyaIconFor(kind)),
                                                 contentDescription = null,
                                                 modifier = Modifier.size(30.dp)
                                             )
@@ -359,10 +391,18 @@ fun FinderOverlay(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                                val typeLabel = when (kind) {
+                                                    FileKind.FOLDER -> "文件夹"
+                                                    FileKind.TEXT -> "文本"
+                                                    FileKind.PDF -> "PDF 文档"
+                                                    FileKind.IMAGE -> "图片"
+                                                    FileKind.APK -> "安装包"
+                                                    FileKind.OTHER -> "文件"
+                                                }
                                                 val meta = if (file.isDirectory) {
-                                                    "文件夹 · ${formatDate(file.lastModified())}"
+                                                    "$typeLabel · ${formatDate(file.lastModified())}"
                                                 } else {
-                                                    "${DesktopRepository.formatFileSize(file.length())} · ${formatDate(file.lastModified())}"
+                                                    "$typeLabel · ${DesktopRepository.formatFileSize(file.length())} · ${formatDate(file.lastModified())}"
                                                 }
                                                 Text(meta, color = palette.inkSecondary, fontSize = 9.5.sp)
                                             }
@@ -434,13 +474,18 @@ fun FinderOverlay(
                                                     }
                                                 )
                                             }
-                                            if (isEditableDoc) {
-                                                DropdownMenuItem(
-                                                    text = { Text("浮窗预览 / 批注", color = palette.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                                    onClick = { menuOpen = false; onOpenTextPreview(file) }
-                                                )
-                                            }
                                             if (!file.isDirectory) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            primaryActionLabel(kind),
+                                                            color = palette.inkPrimary,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    },
+                                                    onClick = { menuOpen = false; openEntry(file) }
+                                                )
                                                 DropdownMenuItem(
                                                     text = { Text("使用其他应用打开", color = palette.inkPrimary, fontSize = 12.sp) },
                                                     onClick = { menuOpen = false; onOpenWithSystem(file) }
@@ -570,41 +615,6 @@ fun FinderOverlay(
             }
         )
     }
-
-    previewImageFile?.let { imgFile ->
-        val bmp = remember(imgFile.absolutePath) {
-            runCatching { BitmapFactory.decodeFile(imgFile.absolutePath)?.asImageBitmap() }.getOrNull()
-        }
-        TuyaSketchDialog(
-            title = imgFile.name,
-            onDismiss = { previewImageFile = null },
-            actions = {
-                TuyaDialogActionButton("关闭", onClick = { previewImageFile = null })
-                Spacer(Modifier.width(8.dp))
-                TuyaDialogActionButton(
-                    text = "系统相册打开",
-                    accent = palette.accentCobalt,
-                    filled = true,
-                    onClick = {
-                        val f = imgFile
-                        previewImageFile = null
-                        onOpenWithSystem(f)
-                    }
-                )
-            }
-        ) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = imgFile.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(8.dp))
-                )
-            } else {
-                Text("无法预览该图片", color = palette.inkSecondary, fontSize = 12.sp)
-            }
-        }
-    }
 }
 
 @Composable
@@ -612,8 +622,8 @@ private fun NavButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalTuyaPalette.current
     Box(
         modifier = Modifier
-            .size(26.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(palette.inkPrimary.copy(alpha = if (enabled) 0.08f else 0.03f))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -621,7 +631,7 @@ private fun NavButton(symbol: String, enabled: Boolean, onClick: () -> Unit) {
         Text(
             text = symbol,
             color = if (enabled) palette.inkPrimary else palette.inkSecondary.copy(alpha = 0.35f),
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
     }
