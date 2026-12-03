@@ -33,7 +33,7 @@ data class TuyaConfig(
     val desktopOrder: List<String> = emptyList(),
     // APP 竖屏：名单里的 App 从涂鸦OS 打开时进入左右分屏，以竖长条窗口运行
     val portraitSplitPackages: List<String> = emptyList(),
-    val portraitSplitSide: String = "right",             // "left" | "right"
+    val portraitSplitSide: String = "left",              // "left" | "right"（默认左：单步流程，最稳）
     val portraitCurtainPreset: String = "auto"             // 帘幕预设 id
 )
 
@@ -130,7 +130,7 @@ class TuyaSettings(context: Context) {
             desktopShortcuts = decodeShortcuts(prefs.getString(KEY_DESKTOP_SHORTCUTS, null)),
             desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null)),
             portraitSplitPackages = decodeStringList(prefs.getString(KEY_PORTRAIT_SPLIT_PACKAGES, null)),
-            portraitSplitSide = prefs.getString(KEY_PORTRAIT_SPLIT_SIDE, null) ?: "right",
+            portraitSplitSide = prefs.getString(KEY_PORTRAIT_SPLIT_SIDE, null) ?: "left",
             portraitCurtainPreset = prefs.getString(KEY_PORTRAIT_CURTAIN, null) ?: "auto"
         )
     }

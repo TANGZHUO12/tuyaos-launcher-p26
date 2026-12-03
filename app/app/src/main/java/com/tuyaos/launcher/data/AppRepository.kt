@@ -95,7 +95,10 @@ class AppRepository(private val context: Context) {
      * 第二次打开就不再是竖长条了。残留的旧帘幕由新帘幕页负责收掉。
      */
     fun startCurtainFor(packageName: String, side: String): Boolean = runCatching {
-        context.startActivity(com.tuyaos.launcher.split.CurtainActivity.intent(context, packageName, side))
+        val intent = com.tuyaos.launcher.split.CurtainActivity.intent(context, packageName, side)
+        // 不播窗口动画：帘幕页和桌面是同一张壁纸，少一次过渡闪动
+        val opts = android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle()
+        context.startActivity(intent, opts)
         true
     }.getOrDefault(false)
 

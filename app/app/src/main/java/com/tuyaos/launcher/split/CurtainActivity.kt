@@ -1,5 +1,6 @@
 package com.tuyaos.launcher.split
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -27,11 +28,13 @@ import java.util.WeakHashMap
  * 自己进入左右分屏，不需要任何权限；HOME 类型的任务不能当分屏的一侧，所以由这个普通 Activity 当调用方。
  *
  * 两种摆法：
- * - 应用在左（系统默认）：帘幕页（在右侧）直接把目标应用相邻拉起。
- * - 应用在右：帘幕页先把自己的「第二页」相邻拉到左侧，再由第二页把目标应用相邻拉起，
- *   目标应用落到右侧、顶替第一页。
+ * - 应用在左（默认，单步）：帘幕页把目标应用相邻拉起，系统把帘幕页放在右侧主位，应用落在左侧。
+ * - 应用在右（两步）：帘幕页先把自己的第二页相邻拉到左侧，再由第二页把目标应用相邻拉起；
+ *   目标应用落到右侧、叠在第一页上面，第一页随即自己关闭。
  *
- * 对面那一侧被关掉（或分隔线被拖到底）后帘幕页会变成全屏，此时自动关闭回到桌面。
+ * 成败判断一律用 Activity.isInMultiWindowMode() 实时查询，不依赖 onMultiWindowModeChanged 回调：
+ * 第二页一出生就在分屏里，系统不会给它发「进入分屏」的回调（v1.52 就是因为等这个回调等不到，
+ * 6 秒后误判失败，把应用全屏打开，表现为「过一会儿自动变回全屏」）。
  */
 class CurtainActivity : ComponentActivity() {
 
@@ -41,21 +44,10 @@ class CurtainActivity : ComponentActivity() {
     private var targetPackage: String? = null
     private var side = SIDE_LEFT
 
-    /** 已经发起过相邻启动 */
+    /** 本页已经完成了自己该做的那次相邻启动 */
     private var launched = false
-    /** 进入过分屏 */
-    private var wasInSplit = false
 
     private val handler = Handler(Looper.getMainLooper())
-
-    private val fallbackRunnable = Runnable {
-        // 始终没有进入分屏（例如目标应用不支持分屏）：退回普通全屏打开，别让用户停在帘幕上
-        if (!wasInSplit && !isFinishing) {
-            Log.i(TAG, "split did not happen, fallback to fullscreen launch")
-            launchTargetFullscreen()
-            finish()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,9 +77,10 @@ class CurtainActivity : ComponentActivity() {
         when (role) {
             Role.PRIMARY -> {
                 launched = true
-                // 目标应用可能还在后台和上一次的帘幕分屏（例如按了 Home 又从桌面点它）。
-                // 先把旧帘幕收掉，旧分屏随之解散，再由本页把目标应用重新相邻拉进来——这样每次打开都是分屏。
-                alive.filter { it !== this }.forEach { it.finish() }
+                val target = targetPackage ?: run { finish(); return }
+                // 目标应用可能还在后台和上一次的帘幕分屏（例如按了 Home 又从桌面点它）：开一次新会话，
+                // 旧帘幕随之收掉，再由本页把目标应用重新相邻拉进来——这样每次打开都是分屏。
+                beginSession(target, side, self = this)
                 handler.postDelayed({
                     if (side == SIDE_RIGHT) launchSecondary() else launchTargetAdjacent()
                 }, PRIMARY_DELAY_MS)
@@ -99,12 +92,28 @@ class CurtainActivity : ComponentActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         if (isInMultiWindowMode) {
-            wasInSplit = true
             if (role == Role.SECONDARY) launchTargetFromSecondary()
-        } else if (wasInSplit) {
-            // 不再处于分屏：要么对面被关掉了，要么本页被目标应用顶替 / 被挪出了分屏
+        } else if (launched) {
+            // 本页离开了分屏：要么对面被关掉了 / 分隔线被拖到底，要么本页被目标应用顶了出来
+            onCurtainLeftSplit()
             finish()
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // 「应用在右」的两步流程里，第一页被目标应用叠在上面之后会停下来；此时它的任务已经完成，直接关闭，
+        // 免得留在微信后面，等微信关掉时又露出来。
+        if (role == Role.PRIMARY && side == SIDE_RIGHT && launched) {
+            onPrimaryStopped()
+            finish()
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        alive.remove(this)
+        super.onDestroy()
     }
 
     private fun launchTargetAdjacent() {
@@ -116,16 +125,15 @@ class CurtainActivity : ComponentActivity() {
         }
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         val ok = runCatching {
-            startActivity(launchIntent)
+            startActivity(launchIntent, noWindowAnimation())
             true
         }.getOrDefault(false)
         Log.i(TAG, "launch adjacent $target → $ok")
         if (!ok) {
-            launchTargetFullscreen()
             finish()
             return
         }
-        handler.postDelayed(fallbackRunnable, FALLBACK_DELAY_MS)
+        scheduleFallback()
     }
 
     private fun launchSecondary() {
@@ -139,14 +147,15 @@ class CurtainActivity : ComponentActivity() {
                     Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
             )
         val ok = runCatching {
-            startActivity(intent)
+            startActivity(intent, noWindowAnimation())
             true
         }.getOrDefault(false)
         Log.i(TAG, "launch secondary curtain → $ok")
         if (!ok) {
+            // 第二页拉不起来，退回单步摆法（应用落在左侧），总比打不开强
             launchTargetAdjacent()
         } else {
-            handler.postDelayed(fallbackRunnable, FALLBACK_DELAY_MS)
+            scheduleFallback()
         }
     }
 
@@ -156,23 +165,14 @@ class CurtainActivity : ComponentActivity() {
         handler.postDelayed({ launchTargetAdjacent() }, SECONDARY_DELAY_MS)
     }
 
-    private fun launchTargetFullscreen() {
-        val target = targetPackage ?: return
-        val launchIntent = packageManager.getLaunchIntentForPackage(target) ?: return
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        runCatching { startActivity(launchIntent) }
-    }
+    /** 不播本应用这边的窗口动画，分屏成形时少闪一下 */
+    private fun noWindowAnimation(): Bundle? =
+        ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
 
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        alive.remove(this)
-        super.onDestroy()
     }
 
     companion object {
@@ -186,15 +186,72 @@ class CurtainActivity : ComponentActivity() {
         /** 等自己的窗口画出来再发起相邻启动 */
         private const val PRIMARY_DELAY_MS = 350L
         private const val SECONDARY_DELAY_MS = 350L
-        /** 相邻启动后这么久还没进入分屏，视为失败（目标应用在别的分屏里时，搬过来要多花一点时间） */
+        /** 相邻启动后这么久分屏仍未成形，视为失败（目标应用在别的分屏里时，搬过来要多花一点时间） */
         private const val FALLBACK_DELAY_MS = 6000L
 
         const val SIDE_LEFT = "left"
         const val SIDE_RIGHT = "right"
 
-        /** 还活着的帘幕页（主线程访问），新帘幕启动时用来把残留的旧帘幕收掉 */
+        /** 还活着的帘幕页（只在主线程访问） */
         private val alive: MutableSet<CurtainActivity> =
             Collections.newSetFromMap(WeakHashMap<CurtainActivity, Boolean>())
+
+        // ===== 一次「从桌面打开名单里的应用」的会话状态，所有帘幕页共用 =====
+        private var sessionTarget: String? = null
+        private var sessionSide = SIDE_LEFT
+        /** 「应用在右」流程里，第一页已被目标应用叠在上面 */
+        private var primaryStopped = false
+        /** 目标应用被拉起之后，有帘幕页离开了分屏（被目标应用顶了出来） */
+        private var curtainLeftSplit = false
+
+        private val sessionHandler = Handler(Looper.getMainLooper())
+        private val sessionFallback = Runnable { runFallback() }
+
+        private fun beginSession(target: String, side: String, self: CurtainActivity) {
+            sessionHandler.removeCallbacks(sessionFallback)
+            alive.toList().forEach { if (it !== self && !it.isFinishing) it.finish() }
+            sessionTarget = target
+            sessionSide = side
+            primaryStopped = false
+            curtainLeftSplit = false
+        }
+
+        private fun scheduleFallback() {
+            sessionHandler.removeCallbacks(sessionFallback)
+            sessionHandler.postDelayed(sessionFallback, FALLBACK_DELAY_MS)
+        }
+
+        /** 实时查一遍：分屏到底成没成；没成就退回普通全屏打开，别让用户停在帘幕上 */
+        private fun runFallback() {
+            val target = sessionTarget ?: return
+            val anyInSplit = alive.any { !it.isFinishing && it.isInMultiWindowMode }
+            val placed = anyInSplit &&
+                (sessionSide != SIDE_RIGHT || primaryStopped || curtainLeftSplit)
+            if (!placed) {
+                Log.i(TAG, "split did not happen (inSplit=$anyInSplit primaryStopped=$primaryStopped " +
+                    "curtainLeftSplit=$curtainLeftSplit), fallback to fullscreen launch")
+                launchFullscreen(TuyaApp.instance, target)
+                alive.toList().forEach { if (!it.isFinishing) it.finish() }
+            } else {
+                Log.i(TAG, "split in place (inSplit=$anyInSplit primaryStopped=$primaryStopped " +
+                    "curtainLeftSplit=$curtainLeftSplit)")
+            }
+            sessionTarget = null
+        }
+
+        private fun onPrimaryStopped() {
+            primaryStopped = true
+        }
+
+        private fun onCurtainLeftSplit() {
+            curtainLeftSplit = true
+        }
+
+        private fun launchFullscreen(context: Context, packageName: String) {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            runCatching { context.startActivity(launchIntent) }
+        }
 
         fun intent(context: Context, targetPackage: String, side: String): Intent =
             Intent(context, CurtainActivity::class.java)
