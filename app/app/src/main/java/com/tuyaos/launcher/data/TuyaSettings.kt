@@ -30,7 +30,11 @@ data class TuyaConfig(
     val dockPackages: List<String> = emptyList(),
     val appFolders: List<AppFolder> = emptyList(),
     val desktopShortcuts: List<DesktopShortcutRef> = emptyList(),
-    val desktopOrder: List<String> = emptyList()
+    val desktopOrder: List<String> = emptyList(),
+    // APP 竖屏：名单里的 App 从涂鸦OS 打开时进入左右分屏，以竖长条窗口运行
+    val portraitSplitPackages: List<String> = emptyList(),
+    val portraitSplitSide: String = "right",             // "left" | "right"
+    val portraitCurtainPreset: String = "auto"             // 帘幕预设 id
 )
 
 /**
@@ -124,7 +128,10 @@ class TuyaSettings(context: Context) {
             dockPackages = decodeStringList(prefs.getString(KEY_DOCK_PACKAGES, null)),
             appFolders = decodeFolders(prefs.getString(KEY_APP_FOLDERS, null)),
             desktopShortcuts = decodeShortcuts(prefs.getString(KEY_DESKTOP_SHORTCUTS, null)),
-            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null))
+            desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null)),
+            portraitSplitPackages = decodeStringList(prefs.getString(KEY_PORTRAIT_SPLIT_PACKAGES, null)),
+            portraitSplitSide = prefs.getString(KEY_PORTRAIT_SPLIT_SIDE, null) ?: "right",
+            portraitCurtainPreset = prefs.getString(KEY_PORTRAIT_CURTAIN, null) ?: "auto"
         )
     }
 
@@ -138,6 +145,9 @@ class TuyaSettings(context: Context) {
             .putString(KEY_APP_FOLDERS, encodeFolders(c.appFolders))
             .putString(KEY_DESKTOP_SHORTCUTS, encodeShortcuts(c.desktopShortcuts))
             .putString(KEY_DESKTOP_ORDER, encodeStringList(c.desktopOrder))
+            .putString(KEY_PORTRAIT_SPLIT_PACKAGES, encodeStringList(c.portraitSplitPackages))
+            .putString(KEY_PORTRAIT_SPLIT_SIDE, c.portraitSplitSide)
+            .putString(KEY_PORTRAIT_CURTAIN, c.portraitCurtainPreset)
             .apply()
     }
 
@@ -217,6 +227,7 @@ class TuyaSettings(context: Context) {
         /** 当前设置结构版本：每次需要迁移的改动 +1 */
         const val CURRENT_SCHEMA_VERSION = 2
 
+
         private const val KEY_SCHEMA_VERSION = "schema_version"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_ACTIVE_WALLPAPER = "active_wallpaper_id"
@@ -226,12 +237,16 @@ class TuyaSettings(context: Context) {
         private const val KEY_APP_FOLDERS = "app_folders"
         private const val KEY_DESKTOP_SHORTCUTS = "desktop_shortcuts"
         private const val KEY_DESKTOP_ORDER = "desktop_order"
+        private const val KEY_PORTRAIT_SPLIT_PACKAGES = "portrait_split_packages"
+        private const val KEY_PORTRAIT_SPLIT_SIDE = "portrait_split_side"
+        private const val KEY_PORTRAIT_CURTAIN = "portrait_curtain_preset"
 
         /** 备份导入时允许写回的键（不含 schema_version，它总是写为当前版本） */
         private val ALL_KEYS = setOf(
             KEY_DARK_THEME, KEY_ACTIVE_WALLPAPER, KEY_CUSTOM_WALLPAPERS,
             KEY_DOCK_MAX_USER, KEY_DOCK_PACKAGES, KEY_APP_FOLDERS,
-            KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER
+            KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER,
+            KEY_PORTRAIT_SPLIT_PACKAGES, KEY_PORTRAIT_SPLIT_SIDE, KEY_PORTRAIT_CURTAIN
         )
     }
 }

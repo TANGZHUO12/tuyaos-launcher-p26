@@ -46,6 +46,18 @@
             </intent-filter>
         </activity>
 
+        <!-- APP 竖屏帘幕页：由它把名单里的 App「相邻」拉进左右分屏（HOME 任务不能当分屏的一侧） -->
+        <activity
+            android:name=".split.CurtainActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:resizeableActivity="true"
+            android:taskAffinity="com.tuyaos.launcher.curtain"
+            android:theme="@style/Theme.TuyaOS"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
+
         <service
             android:name=".data.TuyaNotificationService"
             android:label="涂鸦OS 右上角通知中心"

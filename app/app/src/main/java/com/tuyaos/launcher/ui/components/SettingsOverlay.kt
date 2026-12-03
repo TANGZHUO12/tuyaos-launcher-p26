@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,20 +39,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tuyaos.launcher.BuildConfig
 import com.tuyaos.launcher.R
+import com.tuyaos.launcher.data.InstalledApp
 import com.tuyaos.launcher.data.TuyaConfig
 import com.tuyaos.launcher.data.WallpaperRepository
 import com.tuyaos.launcher.permissions.PermissionManager
 import com.tuyaos.launcher.permissions.PermissionSummary
+import com.tuyaos.launcher.ui.components.CurtainPresets
 import com.tuyaos.launcher.ui.theme.LocalTuyaPalette
 import java.io.File
 import java.text.SimpleDateFormat
@@ -56,17 +66,20 @@ import java.util.Locale
 
 private enum class SettingsTab(val label: String) {
     WALLPAPER("壁纸与外观"),
+    PORTRAIT("APP 竖屏"),
     PERMISSIONS("权限与系统")
 }
 
 /**
  * 涂鸦OS 统一分类设置面板（由顶条「设置」打开，纯触屏版）：
  * - Tab 1 壁纸与外观：浅/暗涂鸦内置壁纸 + 用户自己添加/切换/删除自定义壁纸 + 深色配色 + Dock 上限
- * - Tab 2 权限与系统：全部权限状态与一键授权、APK 安装开关、桌面目录、切回原生桌面、备份与更新说明，末尾是版本号
+ * - Tab 2 APP 竖屏：选择哪些应用以左右分屏的竖长条窗口打开、应用在左还是在右、分屏另一侧显示哪张帘幕壁纸
+ * - Tab 3 权限与系统：全部权限状态与一键授权、APK 安装开关、桌面目录、切回原生桌面、备份与更新说明，末尾是版本号
  */
 @Composable
 fun SettingsOverlay(
     config: TuyaConfig,
+    apps: List<InstalledApp>,
     desktopPath: String,
     permissionSummary: PermissionSummary,
     backupStatus: String?,
@@ -175,6 +188,12 @@ fun SettingsOverlay(
                             onUpdateConfig = onUpdateConfig,
                             onPickCustomWallpaper = onPickCustomWallpaper,
                             onDeleteCustomWallpaper = onDeleteCustomWallpaper
+                        )
+
+                        SettingsTab.PORTRAIT -> PortraitAppsTab(
+                            config = config,
+                            apps = apps,
+                            onUpdateConfig = onUpdateConfig
                         )
 
                         SettingsTab.PERMISSIONS -> PermissionsAndSystemTab(
@@ -337,6 +356,210 @@ private fun WallpaperSettingsTab(
                 }
             }
         }
+    }
+}
+
+/**
+ * 「APP 竖屏」页签：
+ * - 名单里的应用从涂鸦OS 打开时，会和一张壁纸帘幕左右分屏，以竖长条窗口运行——
+ *   方屏上微信小程序等只有在竖长条窗口里才会正常加载。整个机制不需要任何权限。
+ * - 应用位置可选左 / 右；帘幕壁纸可跟随桌面，也可以选一套预置的涂鸦壁纸。
+ */
+@Composable
+private fun PortraitAppsTab(
+    config: TuyaConfig,
+    apps: List<InstalledApp>,
+    onUpdateConfig: ((TuyaConfig) -> TuyaConfig) -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    val selected = config.portraitSplitPackages.toSet()
+
+    SettingSectionCard("这是什么") {
+        Text(
+            text = "名单里的应用从涂鸦OS 打开时，会变成左右分屏的竖长条窗口，另一侧显示一张帘幕壁纸。" +
+                "方屏上微信小程序等只有在竖长条窗口里才能正常加载，其它应用也可以按需加入。不需要任何权限。",
+            color = palette.inkSecondary,
+            fontSize = 10.sp,
+            lineHeight = 14.sp
+        )
+    }
+
+    SettingSectionCard("帘幕壁纸") {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            item {
+                CurtainThumb(
+                    label = "跟随桌面",
+                    selected = config.portraitCurtainPreset == CurtainPresets.FOLLOW_DESKTOP,
+                    onClick = { onUpdateConfig { it.copy(portraitCurtainPreset = CurtainPresets.FOLLOW_DESKTOP) } }
+                ) {
+                    DesktopWallpaper(
+                        activeWallpaperId = config.activeWallpaperId,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            items(CurtainPresets.all, key = { it.id }) { preset ->
+                CurtainThumb(
+                    label = preset.label,
+                    selected = config.portraitCurtainPreset == preset.id,
+                    onClick = { onUpdateConfig { it.copy(portraitCurtainPreset = preset.id) } }
+                ) {
+                    Image(
+                        painter = painterResource(preset.resId),
+                        contentDescription = preset.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+
+    SettingSectionCard("应用位置") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("名单里的应用显示在", color = palette.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SegmentPill("左侧", config.portraitSplitSide == com.tuyaos.launcher.split.CurtainActivity.SIDE_LEFT) {
+                    onUpdateConfig { it.copy(portraitSplitSide = com.tuyaos.launcher.split.CurtainActivity.SIDE_LEFT) }
+                }
+                SegmentPill("右侧", config.portraitSplitSide == com.tuyaos.launcher.split.CurtainActivity.SIDE_RIGHT) {
+                    onUpdateConfig { it.copy(portraitSplitSide = com.tuyaos.launcher.split.CurtainActivity.SIDE_RIGHT) }
+                }
+            }
+        }
+    }
+
+    SettingSectionCard("要竖屏打开的应用") {
+        Text(
+            text = "点按应用加入 / 移出名单 · 已选 ${selected.size} 个",
+            color = palette.inkSecondary,
+            fontSize = 10.sp
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(5),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(372.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(apps, key = { it.packageName }) { app ->
+                val isSelected = app.packageName in selected
+                val bg = palette.surfaceCard
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (isSelected) palette.accentCobalt.copy(alpha = 0.16f) else bg)
+                        .border(
+                            width = if (isSelected) 1.8.dp else 1.dp,
+                            color = if (isSelected) palette.accentCobalt else palette.divider,
+                            shape = RoundedCornerShape(11.dp)
+                        )
+                        .clickable {
+                            onUpdateConfig {
+                                it.copy(
+                                    portraitSplitPackages = if (isSelected) {
+                                        it.portraitSplitPackages - app.packageName
+                                    } else {
+                                        it.portraitSplitPackages + app.packageName
+                                    }
+                                )
+                            }
+                        }
+                        .padding(vertical = 7.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(modifier = Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                        if (app.icon != null) {
+                            Image(
+                                bitmap = app.icon,
+                                contentDescription = app.label,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.accentCobalt.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(app.label.take(1), color = palette.inkPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(17.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accentCobalt)
+                                    .border(1.2.dp, palette.surfaceElevated, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                        Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = app.label,
+                        color = palette.inkPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 帘幕壁纸预设缩略图（竖构图） */
+@Composable
+private fun CurtainThumb(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    preview: @Composable () -> Unit
+) {
+    val palette = LocalTuyaPalette.current
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(11.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 52.dp, height = 92.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .border(
+                    width = if (selected) 2.2.dp else 1.dp,
+                    color = if (selected) palette.accentCobalt else palette.divider,
+                    shape = RoundedCornerShape(11.dp)
+                )
+        ) {
+            preview()
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = if (selected) palette.accentCobalt else palette.inkPrimary,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
     }
 }
 

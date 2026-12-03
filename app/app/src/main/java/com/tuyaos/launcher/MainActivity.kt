@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,7 +14,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,9 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +57,7 @@ import com.tuyaos.launcher.permissions.PermissionManager
 import com.tuyaos.launcher.ui.components.AppDrawerOverlay
 import com.tuyaos.launcher.ui.components.BuiltInApp
 import com.tuyaos.launcher.ui.components.DesktopCanvas
+import com.tuyaos.launcher.ui.components.DesktopWallpaper
 import com.tuyaos.launcher.ui.components.FinderOverlay
 import com.tuyaos.launcher.ui.components.ImageViewerOverlay
 import com.tuyaos.launcher.ui.components.LeftDockBar
@@ -303,6 +300,11 @@ private fun TuyaDesktopRoot(
     }
 
     fun launchApp(packageName: String) {
+        // APP 竖屏：名单里的应用由帘幕页相邻拉起，进入左右分屏的竖长条窗口（Android 12L+，无需权限）
+        if (packageName in config.portraitSplitPackages && appRepo.startCurtainFor(packageName, config.portraitSplitSide)) {
+            tombstoneRepo.recordLaunch(packageName)
+            return
+        }
         if (appRepo.launchApp(packageName)) {
             tombstoneRepo.recordLaunch(packageName)
         }
@@ -366,15 +368,6 @@ private fun TuyaDesktopRoot(
         config.dockPackages.mapNotNull { appMap[it] }
     }
 
-    val customWallpaperBitmap = remember(config.activeWallpaperId) {
-        if (config.activeWallpaperId.startsWith(WallpaperRepository.CUSTOM_PREFIX)) {
-            val path = config.activeWallpaperId.removePrefix(WallpaperRepository.CUSTOM_PREFIX)
-            runCatching {
-                val f = File(path)
-                if (f.exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null
-            }.getOrNull()
-        } else null
-    }
 
     BackHandler(enabled = true) {
         when {
@@ -390,26 +383,7 @@ private fun TuyaDesktopRoot(
     TuyaTheme(darkTheme = config.darkTheme) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 1. 壁纸底图
-            if (customWallpaperBitmap != null) {
-                Image(
-                    bitmap = customWallpaperBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                val resId = if (config.activeWallpaperId == WallpaperRepository.BUILTIN_DARK) {
-                    R.drawable.wallpaper_dark
-                } else {
-                    R.drawable.wallpaper_light
-                }
-                Image(
-                    painter = painterResource(resId),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            DesktopWallpaper(activeWallpaperId = config.activeWallpaperId, modifier = Modifier.fillMaxSize())
 
             // 2. 桌面三栏结构：左侧「工作生活 + 最近访问」 | 中间「文件桌面」 | 右侧「Dock」
             Column(modifier = Modifier.fillMaxSize()) {
@@ -617,6 +591,7 @@ private fun TuyaDesktopRoot(
                 ActiveOverlay.SETTINGS -> {
                     SettingsOverlay(
                         config = config,
+                        apps = installedApps,
                         desktopPath = desktopRepo.getDesktopRootDir().absolutePath,
                         permissionSummary = permissionSummary,
                         backupStatus = backupStatus,

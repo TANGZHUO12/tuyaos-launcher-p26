@@ -73,6 +73,36 @@ class AppRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    /**
+     * 以「相邻」方式启动：Android 12L+ 上，全屏的调用方 Activity 会进入左右分屏，
+     * 目标应用打开在它旁边（竖长条窗口）。不需要任何权限；调用方必须是前台的 Activity。
+     */
+    fun launchAppAdjacent(packageName: String): Boolean {
+        val launchIntent = pm.getLaunchIntentForPackage(packageName) ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        )
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * APP 竖屏：打开帘幕页，由它把名单里的 App 相邻拉进左右分屏。
+     * 已经有活着的帘幕（目标 App 正和它分屏，只是被切到了后台）时，直接把目标 App 拉回前台，
+     * 系统会把这一对分屏一起带回来，不需要再开一个帘幕。
+     */
+    fun startCurtainFor(packageName: String, side: String): Boolean = runCatching {
+        if (com.tuyaos.launcher.split.CurtainActivity.isAnyAlive()) {
+            launchApp(packageName)
+        } else {
+            context.startActivity(com.tuyaos.launcher.split.CurtainActivity.intent(context, packageName, side))
+        }
+        true
+    }.getOrDefault(false)
+
     /** Pick sensible default pinned Dock apps on first launch (independent from Android stock launcher). */
     fun pickInitialDockApps(maxCount: Int): List<String> {
         val preferred = listOf(
