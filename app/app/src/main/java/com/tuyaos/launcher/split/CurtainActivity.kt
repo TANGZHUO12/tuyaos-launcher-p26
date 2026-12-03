@@ -85,6 +85,9 @@ class CurtainActivity : ComponentActivity() {
         when (role) {
             Role.PRIMARY -> {
                 launched = true
+                // 目标应用可能还在后台和上一次的帘幕分屏（例如按了 Home 又从桌面点它）。
+                // 先把旧帘幕收掉，旧分屏随之解散，再由本页把目标应用重新相邻拉进来——这样每次打开都是分屏。
+                alive.filter { it !== this }.forEach { it.finish() }
                 handler.postDelayed({
                     if (side == SIDE_RIGHT) launchSecondary() else launchTargetAdjacent()
                 }, PRIMARY_DELAY_MS)
@@ -183,22 +186,21 @@ class CurtainActivity : ComponentActivity() {
         /** 等自己的窗口画出来再发起相邻启动 */
         private const val PRIMARY_DELAY_MS = 350L
         private const val SECONDARY_DELAY_MS = 350L
-        /** 相邻启动后这么久还没进入分屏，视为失败 */
-        private const val FALLBACK_DELAY_MS = 4000L
+        /** 相邻启动后这么久还没进入分屏，视为失败（目标应用在别的分屏里时，搬过来要多花一点时间） */
+        private const val FALLBACK_DELAY_MS = 6000L
 
         const val SIDE_LEFT = "left"
         const val SIDE_RIGHT = "right"
 
-        /** 还活着的帘幕页（主线程访问）。有活着的帘幕说明目标应用已经和它在分屏里，不必再开一个 */
+        /** 还活着的帘幕页（主线程访问），新帘幕启动时用来把残留的旧帘幕收掉 */
         private val alive: MutableSet<CurtainActivity> =
             Collections.newSetFromMap(WeakHashMap<CurtainActivity, Boolean>())
-
-        fun isAnyAlive(): Boolean = alive.isNotEmpty()
 
         fun intent(context: Context, targetPackage: String, side: String): Intent =
             Intent(context, CurtainActivity::class.java)
                 .putExtra(EXTRA_TARGET_PACKAGE, targetPackage)
                 .putExtra(EXTRA_SIDE, side)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // 每次都新开一个独立任务：目标应用可能还在和旧帘幕分屏，不能把新帘幕叠进旧任务
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
     }
 }

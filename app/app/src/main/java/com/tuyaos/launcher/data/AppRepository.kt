@@ -90,16 +90,12 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * APP 竖屏：打开帘幕页，由它把名单里的 App 相邻拉进左右分屏。
-     * 已经有活着的帘幕（目标 App 正和它分屏，只是被切到了后台）时，直接把目标 App 拉回前台，
-     * 系统会把这一对分屏一起带回来，不需要再开一个帘幕。
+     * APP 竖屏：每次都打开一个新的帘幕页，由它把名单里的 App 相邻拉进左右分屏。
+     * 不做「已经在分屏里就直接拉回前台」的复用——普通启动会把目标 App 单独拉成全屏，
+     * 第二次打开就不再是竖长条了。残留的旧帘幕由新帘幕页负责收掉。
      */
     fun startCurtainFor(packageName: String, side: String): Boolean = runCatching {
-        if (com.tuyaos.launcher.split.CurtainActivity.isAnyAlive()) {
-            launchApp(packageName)
-        } else {
-            context.startActivity(com.tuyaos.launcher.split.CurtainActivity.intent(context, packageName, side))
-        }
+        context.startActivity(com.tuyaos.launcher.split.CurtainActivity.intent(context, packageName, side))
         true
     }.getOrDefault(false)
 
