@@ -1,5 +1,29 @@
 # 开发日志
 
+## v1.55-p26（2026-12-06）
+
+**设置里新增「检查更新」：检查 → 下载 → 校验 → 覆盖安装**
+
+- 位置：设置 → 权限与系统 最下面（版本号上方），样式与同页其它区块一致。
+- 流程：读服务器 `version.json` → 比对 `versionCode` → 有新版本则显示版本名与更新说明 →
+  下载（带百分比进度）→ 校验 SHA-256 与大小 → 调起系统安装器覆盖安装。
+  同包名同签名，设置、桌面文件、备忘录、权限全部保留。
+- 服务器：腾讯云 COS 桶 `tuyaos-update-1443675672`（广州），每个 App 一个目录：
+  `apps/tuyaos-p26/`、`apps/tuyaos-q25/`；清单地址
+  `https://tuyaos-update-1443675672.cos.ap-guangzhou.myqcloud.com/apps/tuyaos-p26/version.json`
+- 新增 `data/UpdateRepository`（清单拉取禁用缓存、下载、SHA-256 校验、进度回调）与
+  `UpdateUiState`（未检查 / 检查中 / 已是最新 / 发现新版本 / 下载中 / 待安装 / 失败 七态）。
+- Manifest 补 `INTERNET` 权限。
+- 两个实测坑：
+  1. COS 默认域名禁止公网下载以 `.apk` 结尾的对象（`403 DownloadForbidden`），
+     安装包须用 `.apk.bin` + `Content-Type: application/octet-stream`；App 下载后仍存为 `.apk`。
+  2. `version.json` 必须 `Cache-Control: no-cache`，否则客户端读到旧信息。
+- 真机验证（Q25）：清单读取、版本比对、更新说明、下载 20MB、哈希校验、调起安装器全部正常；
+  发布流程已固化为 skill「腾讯云上传」。
+- 版本：`1.55-p26`（versionCode 28）。
+
+---
+
 ## v1.54-p26（2026-12-06）
 
 **顶条可配置：性能监控条可关闭，原位可换成「轻触锁屏」条**

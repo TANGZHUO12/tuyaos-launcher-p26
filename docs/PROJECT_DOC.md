@@ -75,6 +75,20 @@ com.tuyaos.launcher
 
 ---
 
+## 检查更新（设置 → 权限与系统 最下面）
+
+- 读腾讯云 COS 上的 `version.json`，比对 `versionCode`；有新版显示版本名与更新说明，
+  点下载带进度，下完校验 SHA-256 与大小，再调系统安装器覆盖安装（同包名同签名，数据不丢）。
+- 服务器：桶 `tuyaos-update-1443675672`（广州），渠道目录 `apps/tuyaos-p26/`、`apps/tuyaos-q25/`。
+- 硬性约束：
+  1. **安装包对象名不能以 `.apk` 结尾**——COS 默认域名会返回 `403 DownloadForbidden`，
+     须用 `xxx.apk.bin` + `Content-Type: application/octet-stream`；App 下载后仍存为 `.apk`。
+  2. `version.json` 设 `Cache-Control: no-cache`；安装包设长缓存。
+  3. `versionCode` 必须大于已装机版本；`sha256` / `sizeBytes` 必须与安装包一致。
+- 发布流程见 skill「腾讯云上传」（`~/.zcode/skills/腾讯云上传/SKILL.md`）。
+
+---
+
 ## 顶条显示（设置 → 壁纸与外观 → 顶条显示）
 
 - **性能监控**（默认开）：顶条中间的 CPU / GPU / 内存胶囊，点按展开详情。
