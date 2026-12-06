@@ -679,7 +679,11 @@ private fun TuyaDesktopRoot(
                         onImportBackup = {
                             backupPicker.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
                         },
-                        onClose = { activeOverlay = ActiveOverlay.NONE }
+                        onClose = {
+                            activeOverlay = ActiveOverlay.NONE
+                            // 离开设置就重置更新状态：避免下次进来还停在「下载完成 / 发现新版本」的旧画面
+                            updateState = UpdateUiState.Idle
+                        }
                     )
                 }
 

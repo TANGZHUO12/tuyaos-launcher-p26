@@ -78,6 +78,8 @@ class UpdateRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val dir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+                // 先清掉上一次下载的包，避免缓存里越堆越多（安装完成后也会被系统回收）
+                dir.listFiles()?.forEach { it.delete() }
                 // 每次用新文件名，避免旧包混进来
                 val target = File(dir, "update-${info.versionCode}-${System.currentTimeMillis()}.apk")
                 val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {

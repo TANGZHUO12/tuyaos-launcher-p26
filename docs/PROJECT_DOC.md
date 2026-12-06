@@ -1,7 +1,7 @@
 # 涂鸦OS · 项目总览
 
 > 为 **Zinwa P26**（黑莓 Passport 复刻机：1440×1440 正方形屏 + 实体键盘，Android 14）定制的 macOS 级桌面单 App 启动器。
-> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.53-p26`（versionCode 26）
+> 应用 ID：`com.tuyaos.launcher`　当前版本：`1.56-p26`（versionCode 29）
 
 ---
 
