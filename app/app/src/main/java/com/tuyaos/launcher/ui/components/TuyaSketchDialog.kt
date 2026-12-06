@@ -52,6 +52,8 @@ fun TuyaSketchDialog(
     title: String,
     onDismiss: () -> Unit,
     actions: @Composable RowScope.() -> Unit,
+    /** 点遮罩是否关闭弹窗。从「点击/双击」触发的弹窗要传 false：同一次手势的残余点击会落在遮罩上，把弹窗一开就关掉 */
+    dismissOnOutsideClick: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalTuyaPalette.current
@@ -66,7 +68,7 @@ fun TuyaSketchDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x52101317))
-                .clickable(onClick = onDismiss)
+                .clickable(enabled = dismissOnOutsideClick, onClick = onDismiss)
                 .padding(horizontal = 36.dp, vertical = 24.dp)
                 .imePadding(),
             contentAlignment = Alignment.Center

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">涂鸦OS</string>
+    <string name="device_admin_desc">用于顶条「轻触锁屏」：双击顶条上的「轻触锁屏」即可关闭屏幕。涂鸦OS 只使用「强制锁屏」这一项权限。</string>
 </resources>

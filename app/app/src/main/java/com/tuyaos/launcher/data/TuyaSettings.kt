@@ -34,7 +34,10 @@ data class TuyaConfig(
     // APP 竖屏：名单里的 App 从涂鸦OS 打开时进入左右分屏，以竖长条窗口运行
     val portraitSplitPackages: List<String> = emptyList(),
     val portraitSplitSide: String = "left",              // "left" | "right"（默认左：单步流程，最稳）
-    val portraitCurtainPreset: String = "auto"             // 帘幕预设 id
+    val portraitCurtainPreset: String = "auto",            // 帘幕预设 id
+    // 顶条显示：性能监控与「轻触锁屏」二选一（也可都关）
+    val showPerfMonitor: Boolean = true,
+    val showLockBar: Boolean = false
 )
 
 /**
@@ -131,7 +134,9 @@ class TuyaSettings(context: Context) {
             desktopOrder = decodeStringList(prefs.getString(KEY_DESKTOP_ORDER, null)),
             portraitSplitPackages = decodeStringList(prefs.getString(KEY_PORTRAIT_SPLIT_PACKAGES, null)),
             portraitSplitSide = prefs.getString(KEY_PORTRAIT_SPLIT_SIDE, null) ?: "left",
-            portraitCurtainPreset = prefs.getString(KEY_PORTRAIT_CURTAIN, null) ?: "auto"
+            portraitCurtainPreset = prefs.getString(KEY_PORTRAIT_CURTAIN, null) ?: "auto",
+            showPerfMonitor = prefs.getBoolean(KEY_SHOW_PERF_MONITOR, true),
+            showLockBar = prefs.getBoolean(KEY_SHOW_LOCK_BAR, false)
         )
     }
 
@@ -148,6 +153,8 @@ class TuyaSettings(context: Context) {
             .putString(KEY_PORTRAIT_SPLIT_PACKAGES, encodeStringList(c.portraitSplitPackages))
             .putString(KEY_PORTRAIT_SPLIT_SIDE, c.portraitSplitSide)
             .putString(KEY_PORTRAIT_CURTAIN, c.portraitCurtainPreset)
+            .putBoolean(KEY_SHOW_PERF_MONITOR, c.showPerfMonitor)
+            .putBoolean(KEY_SHOW_LOCK_BAR, c.showLockBar)
             .apply()
     }
 
@@ -240,13 +247,16 @@ class TuyaSettings(context: Context) {
         private const val KEY_PORTRAIT_SPLIT_PACKAGES = "portrait_split_packages"
         private const val KEY_PORTRAIT_SPLIT_SIDE = "portrait_split_side"
         private const val KEY_PORTRAIT_CURTAIN = "portrait_curtain_preset"
+        private const val KEY_SHOW_PERF_MONITOR = "show_perf_monitor"
+        private const val KEY_SHOW_LOCK_BAR = "show_lock_bar"
 
         /** 备份导入时允许写回的键（不含 schema_version，它总是写为当前版本） */
         private val ALL_KEYS = setOf(
             KEY_DARK_THEME, KEY_ACTIVE_WALLPAPER, KEY_CUSTOM_WALLPAPERS,
             KEY_DOCK_MAX_USER, KEY_DOCK_PACKAGES, KEY_APP_FOLDERS,
             KEY_DESKTOP_SHORTCUTS, KEY_DESKTOP_ORDER,
-            KEY_PORTRAIT_SPLIT_PACKAGES, KEY_PORTRAIT_SPLIT_SIDE, KEY_PORTRAIT_CURTAIN
+            KEY_PORTRAIT_SPLIT_PACKAGES, KEY_PORTRAIT_SPLIT_SIDE, KEY_PORTRAIT_CURTAIN,
+            KEY_SHOW_PERF_MONITOR, KEY_SHOW_LOCK_BAR
         )
     }
 }

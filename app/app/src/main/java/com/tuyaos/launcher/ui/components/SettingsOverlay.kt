@@ -357,6 +357,30 @@ private fun WallpaperSettingsTab(
             }
         }
     }
+
+    // 顶条显示：两个开关互斥（只能开一个，也可以都关）
+    SettingSectionCard("顶条显示") {
+        SettingToggleRow(
+            title = "性能监控（CPU / GPU / 内存）",
+            checked = config.showPerfMonitor,
+            onCheckedChange = { v ->
+                onUpdateConfig { it.copy(showPerfMonitor = v, showLockBar = if (v) false else it.showLockBar) }
+            }
+        )
+        SettingToggleRow(
+            title = "「轻触锁屏」（双击锁屏）",
+            checked = config.showLockBar,
+            onCheckedChange = { v ->
+                onUpdateConfig { it.copy(showLockBar = v, showPerfMonitor = if (v) false else it.showPerfMonitor) }
+            }
+        )
+        Text(
+            text = "两个开关只能开一个。「轻触锁屏」需先在「权限与系统」里开启设备管理器，双击才锁屏。",
+            color = palette.inkSecondary,
+            fontSize = 10.sp,
+            lineHeight = 14.sp
+        )
+    }
 }
 
 /**

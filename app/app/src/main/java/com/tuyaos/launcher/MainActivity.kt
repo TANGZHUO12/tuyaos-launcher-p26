@@ -53,6 +53,7 @@ import com.tuyaos.launcher.data.TombstoneRepository
 import com.tuyaos.launcher.data.TuyaNotificationBus
 import com.tuyaos.launcher.data.UsbDriveRepository
 import com.tuyaos.launcher.data.WallpaperRepository
+import com.tuyaos.launcher.admin.ScreenLockController
 import com.tuyaos.launcher.permissions.PermissionManager
 import com.tuyaos.launcher.ui.components.AppDrawerOverlay
 import com.tuyaos.launcher.ui.components.BuiltInApp
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var usbDriveRepo: UsbDriveRepository
     private lateinit var notesRepo: NotesRepository
     private lateinit var settingsBackup: SettingsBackup
+    private lateinit var lockController: ScreenLockController
 
     private val frameMetricsListener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
         val drawNs = metrics.getMetric(FrameMetrics.DRAW_DURATION)
@@ -134,6 +136,7 @@ class MainActivity : ComponentActivity() {
         wallpaperRepo = WallpaperRepository(this, settings)
         statsMonitor = SystemStatsMonitor(this)
         permissionManager = PermissionManager(this)
+        lockController = ScreenLockController(this)
         notesRepo = NotesRepository(this)
         settingsBackup = SettingsBackup(this, settings, notesRepo, desktopRepo)
 
@@ -160,6 +163,7 @@ class MainActivity : ComponentActivity() {
                 usbDriveRepo = usbDriveRepo,
                 notesRepo = notesRepo,
                 settingsBackup = settingsBackup,
+                lockController = lockController,
                 resumeTick = resumeTrigger,
                 resumed = isResumed,
                 usbEventTick = usbEventTick
@@ -210,6 +214,7 @@ private fun TuyaDesktopRoot(
     usbDriveRepo: UsbDriveRepository,
     notesRepo: NotesRepository,
     settingsBackup: SettingsBackup,
+    lockController: ScreenLockController,
     resumeTick: Int,
     resumed: Boolean,
     usbEventTick: Int
@@ -391,6 +396,12 @@ private fun TuyaDesktopRoot(
                     statsFlow = statsMonitor.stats,
                     permissionSummary = permissionSummary,
                     unreadNotificationCount = notifications.size,
+                    showPerfMonitor = config.showPerfMonitor,
+                    showLockBar = config.showLockBar,
+                    // 还没启用设备管理器时，双击直接跳到系统的启用页（不再多弹一层说明弹窗）
+                    onLockScreen = {
+                        if (!lockController.lockNow()) lockController.requestAdmin()
+                    },
                     onRefreshDesktop = {
                         scope.launch {
                             appRepo.refresh()

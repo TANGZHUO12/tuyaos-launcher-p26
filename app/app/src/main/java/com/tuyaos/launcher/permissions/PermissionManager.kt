@@ -1,6 +1,7 @@
 package com.tuyaos.launcher.permissions
 
 import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.tuyaos.launcher.admin.TuyaAdminReceiver
 import java.io.File
 
 data class PermissionItemStatus(
@@ -39,6 +41,7 @@ class PermissionManager(private val context: Context) {
         val usageStats = isUsageStatsGranted()
         val defaultHome = isDefaultLauncher()
         val battery = isIgnoringBatteryOptimizations()
+        val deviceAdmin = isDeviceAdminActive()
 
         val items = listOf(
             PermissionItemStatus(
@@ -83,6 +86,14 @@ class PermissionManager(private val context: Context) {
                 actionLabel = if (defaultHome) "当前默认" else "去设置"
             ),
             PermissionItemStatus(
+                id = ID_DEVICE_ADMIN,
+                title = "设备管理器（顶条「轻触锁屏」）",
+                subtitle = "开启后，双击顶条上的「轻触锁屏」即可关闭屏幕；只使用「强制锁屏」一项权限",
+                granted = deviceAdmin,
+                required = false,
+                actionLabel = if (deviceAdmin) "已开启" else "去开启"
+            ),
+            PermissionItemStatus(
                 id = ID_BATTERY,
                 title = "忽略电池优化",
                 subtitle = "让涂鸦OS 作为桌面在后台长期稳定运行，右上角通知服务不掉线",
@@ -115,12 +126,26 @@ class PermissionManager(private val context: Context) {
             ID_NOTIFICATION_LISTENER -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             ID_USAGE_STATS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             ID_DEFAULT_HOME -> Intent(Settings.ACTION_HOME_SETTINGS)
+            ID_DEVICE_ADMIN -> Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(
+                    DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                    ComponentName(context, TuyaAdminReceiver::class.java)
+                )
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "启用后，顶条的「轻触锁屏」才能双击关闭屏幕。涂鸦OS 只使用「强制锁屏」这一项权限。"
+                )
+            }
             ID_BATTERY -> Intent(
                 Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                 Uri.parse("package:${context.packageName}")
             )
             else -> Intent(Settings.ACTION_SETTINGS)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        // 系统的「启用设备管理器」页（DeviceAdminAdd）明确拒绝以新任务方式启动
+        // （会打日志 Cannot start ADD_DEVICE_ADMIN as a new task 并自动关闭），
+        // 所以这一项不加 NEW_TASK，从 Activity 上下文启动。
+        if (id != ID_DEVICE_ADMIN) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         runCatching { context.startActivity(intent) }.onFailure {
             runCatching {
@@ -215,6 +240,13 @@ class PermissionManager(private val context: Context) {
         return res?.activityInfo?.packageName == context.packageName
     }
 
+    /** 「轻触锁屏」用的设备管理器是否已启用 */
+    fun isDeviceAdminActive(): Boolean = runCatching {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return@runCatching false
+        dpm.isAdminActive(ComponentName(context, TuyaAdminReceiver::class.java))
+    }.getOrDefault(false)
+
     fun isIgnoringBatteryOptimizations(): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
@@ -226,6 +258,7 @@ class PermissionManager(private val context: Context) {
         const val ID_NOTIFICATION_LISTENER = "notification_listener"
         const val ID_USAGE_STATS = "usage_stats"
         const val ID_DEFAULT_HOME = "default_home"
+        const val ID_DEVICE_ADMIN = "device_admin"
         const val ID_BATTERY = "battery"
     }
 }

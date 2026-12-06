@@ -58,6 +58,21 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
 
+        <!-- 顶条「轻触锁屏」：只申请 force-lock 一项设备管理权限 -->
+        <receiver
+            android:name=".admin.TuyaAdminReceiver"
+            android:label="@string/app_name"
+            android:description="@string/device_admin_desc"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".data.TuyaNotificationService"
             android:label="涂鸦OS 右上角通知中心"
